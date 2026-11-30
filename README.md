@@ -1,10 +1,11 @@
 # Sentorin Detail
 
-**Event staffing planner for police departments.** Draw the area or parade route on a
-map, describe the event, and Detail works out the fewest officers needed to cover it:
-which intersections to close, where the foot posts go, which bars and busy places need
-their own officer, and how holidays, alcohol, night hours, weather and past incidents
-change the number. A commander approves the plan, and **Sentorin Muster** picks it up
+**Event staffing planner for police departments.** Draw the parade route or the event's
+streets on a map, describe the event, and Detail works out the fewest officers needed by
+placing each one where they watch the most: which corners need an officer, which side
+streets only need a barricade that a nearby officer can watch, which bars and busy places
+need their own officer, and how holidays, alcohol, night hours, weather and past incidents
+bring officers closer together. Officers on standby at the station back up the detail. A commander approves the plan, and **Sentorin Muster** picks it up
 as open shifts to fill from the overtime list.
 
 Detail is a separate app from Muster. They connect through a small API (see
@@ -20,13 +21,18 @@ Detail is a separate app from Muster. They connect through a small API (see
   ("7 intersections: 1 on a major road × 2, 6 side streets × 1").
 - **Posts on the map**: closures, staging and dispersal, busy-place posts and foot posts,
   each with its report and release time.
-- **The fewest foot posts** that keep the area within reach of an officer, found by an
-  exact optimiser where it can finish in time ("proven fewest").
+- **The fewest foot posts** that keep the route, and every barricaded side street, within
+  reach of an officer, found by an exact optimiser where it can finish in time
+  ("proven fewest"). In an event area only streets and busy places count, and foot posts
+  never exceed what the crowd needs.
+- **Station standby as backup**: no response team or relief officers on the detail when
+  the station is close. A flat crowd ratio is shown for comparison, not used as a headcount.
 - **Places around the event** from OpenStreetMap (bars, venues, attractions, transit,
   schools, parks), weighted by the hours of the event, plus hotspots you mark yourself.
-- **Factors** for event type, alcohol, holidays and high-activity days (July 4th, New
+- **Risk factors** for event type, alcohol, holidays and high-activity days (July 4th, New
   Year's Eve, St. Patrick's Day, Thanksgiving Eve…), night, weekend, incidents, threat
-  level, VIPs and the National Weather Service forecast.
+  level, VIPs and the National Weather Service forecast. They shorten each officer's
+  reach, so risky days add posts where they matter.
 - **A range** (what happens if the crowd is smaller or bigger), counts before, during and
   after the event, and shift splits for long details.
 - **Approve → Muster**: a versioned staffing request with one slot per officer; Muster
@@ -69,9 +75,9 @@ Muster's offline copy left in the browser; reload once and Detail removes it.
    **Show each post's reach** to see the coverage circles.
 6. **Save**, then **Approve and send** to hand the plan to Muster.
 
-Set the department's own numbers under **Settings** (attendees per officer, foot-post
-reach, closure staffing, supervisor ratio, rank titles, department dates). The defaults
-are starting points, not standards.
+Set the department's own numbers under **Settings**: first the **station** (Pick on map),
+then foot-post reach, closure staffing, supervisor ratio, rank titles and department
+dates. The defaults are starting points, not standards.
 
 ## Connect Muster
 

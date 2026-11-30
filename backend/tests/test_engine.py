@@ -19,14 +19,64 @@ def by_type(result, t):
 
 def test_parade_finds_every_crossing_and_marks_the_major_road(settings, ctx):
     r = run(fc(route(PARADE_ROUTE, name="Parade")), JULY4, settings, ctx)
-    traffic = by_type(r, "traffic")
-    assert len(traffic) == 7
-    names = {p["name"] for p in traffic}
+    closures = by_type(r, "traffic") + by_type(r, "barricade")
+    assert len(closures) == 7
+    names = {p["name"] for p in closures}
     assert "Main Street at Greenwich Avenue" in names
-    greenwich = next(p for p in traffic if "Greenwich" in p["name"])
-    assert greenwich["officers"] == settings["major_crossing_officers"]
-    assert sum(p["officers"] for p in traffic) == 2 + 6
+    greenwich = next(p for p in closures if "Greenwich" in p["name"])
+    assert greenwich["type"] == "traffic" and greenwich["officers"] == settings["major_crossing_officers"]
+    assert len(by_type(r, "barricade")) == 6            # side streets: barricade, watched from nearby
     assert len(by_type(r, "staging")) == 1 and len(by_type(r, "dispersal")) == 1
+
+
+def test_every_barricade_is_watched_by_an_officer(settings, ctx):
+    import math
+    r = run(fc(route(PARADE_ROUTE)), JULY4, settings, ctx)
+    officers = [p for p in r["posts"] if p["officers"] > 0 and p["radius_m"] > 0]
+    for b in by_type(r, "barricade"):
+        near = min(math.dist((b["lat"] * 110574, b["lng"] * 83500), (o["lat"] * 110574, o["lng"] * 83500)) - o["radius_m"]
+                   for o in officers)
+        assert near <= 1.5, f"{b['name']} is not watched"
+
+
+def test_placement_not_a_flat_ratio_decides(settings, ctx):
+    r = run(fc(route(PARADE_ROUTE)), {**JULY4, "expected_attendance": 30000}, settings, ctx)
+    assert r["summary"]["driver"] == "placement"
+    assert r["summary"]["reinforcement"] == 0 and r["summary"]["reserve"] == 0
+    assert r["summary"]["on_duty"] < r["crowd"]["ratio_reference"]
+    assert "For comparison" in r["explanation"][0]
+
+
+def test_a_huge_area_is_capped_by_the_crowd(settings, ctx):
+    # the whole village drawn as the event area, 1,000 people: not hundreds of foot posts
+    village = area([(-1400, -1300), (1600, -1300), (1600, 1200), (-1400, 1200)], name="Village")
+    r = run(fc(village), {**JULY4, "expected_attendance": 1000, "alcohol": True}, settings, ctx)
+    a = r["coverage"]["area"]
+    assert a["capped"] and a["posts"] <= a["budget"] < a["uncapped_posts"]
+    assert a["streets_only"]
+    assert r["summary"]["on_duty"] <= 12
+    assert any("km²" in w for w in r["warnings"])
+
+
+def test_station_standby_replaces_response_team_and_relief(settings, ctx):
+    long_day = {**JULY4, "start_time": "12:00", "end_time": "18:00"}
+    near = run(fc(route(PARADE_ROUTE)), long_day, {**settings, "station_lat": 41.4005, "station_lng": -74.3290,
+                                                    "station_name": "Village PD"}, ctx)
+    assert near["summary"]["response"] == 0 and near["summary"]["relief"] == 0
+    assert near["station"]["distance_m"] < 100
+    assert any(b["key"] == "backup" and "Village PD" in b["detail"] for b in near["breakdown"])
+    far = run(fc(route(PARADE_ROUTE)), long_day, {**settings, "station_lat": 41.45, "station_lng": -74.33}, ctx)
+    assert far["summary"]["response"] == settings["response_team_size"] and far["summary"]["relief"] > 0
+    assert any("standby reach" in w for w in far["warnings"])
+
+
+def test_risk_brings_officers_closer(settings, ctx):
+    calm = run(fc(route(PARADE_ROUTE)), {**JULY4, "date": "2027-05-12", "start_time": "10:00",
+                                         "end_time": "12:00"}, settings, ctx)
+    busy = run(fc(route(PARADE_ROUTE)), {**JULY4, "alcohol": True, "threat_level": "elevated"}, settings, ctx)
+    assert busy["coverage"]["radius_m"] < calm["coverage"]["radius_m"]
+    off = run(fc(route(PARADE_ROUTE)), {**JULY4, "alcohol": True}, {**settings, "risk_shrinks_reach": False}, ctx)
+    assert off["coverage"]["risk_reach"] == 1.0
 
 
 def test_bars_together_at_night_get_their_own_post(settings, ctx):
@@ -73,41 +123,47 @@ def test_coverage_target_is_met(settings, ctx):
 def test_solver_never_needs_more_posts_than_greedy(settings, ctx):
     s = {**settings, "foot_post_radius_m": 40}
     big = fc(area([(-400, -250), (500, -250), (500, 250), (-400, 250)], name="Fair"))
-    ev = {**JULY4, "event_type": "market", "expected_attendance": 2000, "start_time": "10:00", "end_time": "16:00"}
+    ev = {**JULY4, "event_type": "market", "expected_attendance": 200000, "start_time": "10:00", "end_time": "16:00"}
     greedy = run(big, ev, s, ctx, use_solver=False, with_range=False)
     exact = run(big, ev, s, ctx, use_solver=True, solver_seconds=5, with_range=False)
+    assert not exact["coverage"]["area"]["capped"]
     assert exact["coverage"]["foot_posts"] <= greedy["coverage"]["foot_posts"]
     assert exact["coverage"]["covered_share"] >= s["coverage_target"]
+    # and along a route, with barricades that must be watched
+    g = run(fc(route(PARADE_ROUTE)), JULY4, s, ctx, use_solver=False, with_range=False)
+    e = run(fc(route(PARADE_ROUTE)), JULY4, s, ctx, use_solver=True, solver_seconds=5, with_range=False)
+    assert e["coverage"]["foot_posts"] <= g["coverage"]["foot_posts"]
 
 
 def test_planner_post_replaces_automatic_crossing(settings, ctx):
     own = point("post", 0, 0, name="Greenwich detail", post_type="traffic", officers=3)
     r = run(fc(route(PARADE_ROUTE), own), JULY4, settings, ctx)
-    traffic = by_type(r, "traffic")
-    assert len([p for p in traffic if p["source"] == "auto"]) == 6
-    mine = next(p for p in traffic if p["source"] == "planner")
+    closures = by_type(r, "traffic") + by_type(r, "barricade")
+    assert len([p for p in closures if p["source"] == "auto"]) == 6
+    assert not any("Greenwich" in p["name"] for p in closures if p["source"] == "auto")
+    mine = next(p for p in closures if p["source"] == "planner")
     assert mine["officers"] == 3
 
 
-def test_side_streets_can_be_barricade_only(settings, ctx):
-    s = {**settings, "minor_crossing_officers": 0}
+def test_side_streets_can_be_staffed(settings, ctx):
+    s = {**settings, "minor_crossing_officers": 1}
     r = run(fc(route(PARADE_ROUTE)), JULY4, s, ctx)
-    assert len(by_type(r, "barricade")) == 6
-    assert sum(p["officers"] for p in by_type(r, "traffic")) == 2
-    assert r["summary"]["barricades"] == 6
+    assert by_type(r, "barricade") == []
+    assert sum(p["officers"] for p in by_type(r, "traffic")) == 2 + 6
 
 
 def test_area_closures_name_the_edge(settings, ctx):
     a = area([(-180, -90), (300, -90), (300, 90), (-180, 90)], name="Grounds", close_roads=True)
     r = run(fc(a), {**JULY4, "event_type": "festival"}, settings, ctx)
-    names = [p["name"] for p in by_type(r, "traffic")]
+    names = [p["name"] for p in by_type(r, "traffic") + by_type(r, "barricade")]
     assert "Main Street — west edge of Grounds" in names
     assert "Main Street — east edge of Grounds" in names
     assert any(n.startswith("Greenwich Avenue — north") for n in names)
 
 
-def test_big_crowd_drives_the_number(settings, ctx):
-    r = run(fc(route(PARADE_ROUTE)), {**JULY4, "expected_attendance": 30000, "alcohol": True}, settings, ctx)
+def test_ratio_floor_when_the_department_wants_one(settings, ctx):
+    s = {**settings, "crowd_ratio_floor": True}
+    r = run(fc(route(PARADE_ROUTE)), {**JULY4, "expected_attendance": 30000, "alcohol": True}, s, ctx)
     assert r["summary"]["driver"] == "crowd"
     assert r["summary"]["reinforcement"] > 0
     assert r["summary"]["posted"] + r["summary"]["reinforcement"] == r["summary"]["crowd_needed"]

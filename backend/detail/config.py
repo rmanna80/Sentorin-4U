@@ -58,18 +58,25 @@ DEFAULT_SETTINGS: dict = {
 
     # Crowd ratio. 1 officer per 500 attendees is the default in CNA's public
     # safety staffing calculator, taken from the Special Events Contingency
-    # Planning Job Aids Manual. Departments usually set their own.
+    # Planning Job Aids Manual. Detail plans by placement: the ratio caps how many
+    # foot posts a large event area gets and is shown for comparison. Turn on
+    # crowd_ratio_floor to also use it as a minimum headcount.
     "attendees_per_officer": 500,
+    "crowd_ratio_floor": False,
 
     # Coverage: how far one officer on a foot post is expected to watch and reach.
     "foot_post_radius_m": 80,
     "officers_per_foot_post": 1,         # 2 = pairs
-    "coverage_target": 0.95,             # share of the (weighted) area that must be within reach
-    "traffic_post_coverage_share": 0.5,  # a traffic officer watches the crowd at half the usual reach
+    "coverage_target": 0.95,             # share of the (weighted) ground that must be within reach
+    "traffic_post_coverage_share": 1.0,  # an officer at a closed corner also watches the crowd there
+    "risk_shrinks_reach": True,          # holidays, alcohol, night, threat: officers stand closer together
+    "area_streets_only": True,           # in an event area, cover streets and busy places, not yards and fields
+    "street_watch_m": 20,
 
     # Roads
     "major_crossing_officers": 2,        # trunk / primary / secondary roads
-    "minor_crossing_officers": 1,        # set 0 to barricade side streets without an officer
+    "minor_crossing_officers": 0,        # 0 = barricade the side street; an officer nearby watches it
+    "barricades_must_be_watched": True,  # every barricade within reach of some officer
     "route_end_posts": 2,                # officers at the staging area and again at dispersal
     "road_half_width_m": 6,
     "spectator_depth_m": 5,              # depth of the crowd on each side of a parade route
@@ -103,6 +110,15 @@ DEFAULT_SETTINGS: dict = {
     "rain_attendance_share": 0.85,
     "multiplier_cap": 2.5,
     "custom_dates": [],                  # [{"date": "07-04" or "2027-06-12", "name": "...", "factor": 1.3}]
+
+    # Backup: officers on standby at the station answer calls and surges, so the
+    # detail carries no response team or reserve when the event is within reach.
+    "standby_at_station": True,
+    "station_name": "",
+    "station_lat": None,
+    "station_lng": None,
+    "standby_reach_m": 2500,
+    "standby_covers_breaks": True,       # standby officers also relieve posts for breaks
 
     # People
     "supervisor_span": 8,

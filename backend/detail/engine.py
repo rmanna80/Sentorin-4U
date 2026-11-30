@@ -1,9 +1,13 @@
 """The staffing calculation.
 
-    total = posts that must be staffed (traffic, staging, busy places, planner's own)
-          + the fewest foot posts that put the area within reach of an officer
-          + crowd-size reinforcement, if the crowd needs more people than the posts give
-          + response team, break relief, supervisors and command
+    total = posts that must be staffed (closed intersections, staging, busy places, planner's own)
+          + the fewest foot posts that keep the route, and every barricaded side street,
+            within reach of an officer
+          + foot posts in an event area, placed where they reach the most people and capped
+            at what the crowd needs (the station's standby covers the rest)
+          + break relief, supervisors and command
+          (+ a response team only when the station is out of reach, and crowd-size
+           reinforcement only if the department turns the ratio floor on)
 
 Every number in the result comes with the reason for it, so a commander can
 explain the plan line by line. Nothing here is a black box: the "AI" part is
@@ -19,6 +23,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, MultiPoint, Point, shape
 from shapely.ops import unary_union
 
@@ -204,31 +209,45 @@ def _reach(A, rows, n: int) -> np.ndarray:
     return out
 
 
-def solve_cover(cand: np.ndarray, dem: np.ndarray, w: np.ndarray, pre: np.ndarray, radius: float,
-                target: float, use_solver: bool, seconds: float) -> dict:
-    """Fewest candidate points so that `target` of the demand weight is within `radius`."""
+def _matrix(cand: np.ndarray, dem: np.ndarray, radius: float):
     from scipy.sparse import csr_matrix
     from scipy.spatial import cKDTree
-
-    total = float(w.sum())
-    if total <= 0 or len(cand) == 0:
-        return {"chosen": [], "method": "none", "optimal": True, "covered": 1.0}
-    goal = target * total
-    if float(w[pre].sum()) >= goal - 1e-9:
-        return {"chosen": [], "method": "none", "optimal": True, "covered": float(w[pre].sum()) / total}
 
     lists = cKDTree(dem).query_ball_point(cand, r=radius)
     rows = np.repeat(np.arange(len(cand)), [len(x) for x in lists])
     cols = np.concatenate([np.asarray(x, dtype=np.int64) for x in lists]) if len(rows) else np.zeros(0, np.int64)
     A = csr_matrix((np.ones(len(cols), dtype=np.float64), (rows, cols)), shape=(len(cand), len(dem)))
     A.sort_indices()
-    n = len(dem)
+    return A
 
-    # Greedy, then drop any post that became redundant.
+
+def solve_cover(cand: np.ndarray, dem: np.ndarray, w: np.ndarray, pre: np.ndarray, radius: float,
+                target: float, use_solver: bool, seconds: float, must: np.ndarray | None = None) -> dict:
+    """Fewest candidate points so that `target` of the demand weight is within `radius`
+    and every `must` point (a barricade) is within reach of someone."""
+    n = len(dem)
+    total = float(w.sum())
+    if total <= 0 or len(cand) == 0 or n == 0:
+        return {"chosen": [], "method": "none", "optimal": True, "covered": 1.0}
+    must = np.zeros(n, dtype=bool) if must is None else must
+    goal = target * total
+    A = _matrix(cand, dem, radius)
+    reachable = np.asarray(A.sum(axis=0)).ravel() > 0
+    must = must & reachable & ~pre
+
+    def done(cov):
+        return float(w[cov].sum()) >= goal - 1e-9 and not (must & ~cov).any()
+
+    if done(pre):
+        return {"chosen": [], "method": "none", "optimal": True, "covered": float(w[pre].sum()) / total}
+
+    # Greedy (barricades first, then weighted ground), then drop any post that became redundant.
     covered = pre.copy()
     chosen: list[int] = []
-    while float(w[covered].sum()) < goal - 1e-9:
+    while not done(covered):
         gains = A @ (w * ~covered)
+        if (must & ~covered).any():
+            gains = gains + 1e6 * (A @ (must & ~covered).astype(float))
         best = int(np.argmax(gains))
         if gains[best] <= 1e-9:
             break
@@ -237,27 +256,26 @@ def solve_cover(cand: np.ndarray, dem: np.ndarray, w: np.ndarray, pre: np.ndarra
     own = {c: float(w[_reach(A, [c], n) & ~pre].sum()) for c in chosen}
     for c in sorted(chosen, key=lambda c: own[c]):
         rest = [k for k in chosen if k != c]
-        if float(w[pre | _reach(A, rest, n)].sum()) >= goal - 1e-9:
+        if done(pre | _reach(A, rest, n)):
             chosen = rest
     greedy = chosen
     result = {"chosen": greedy, "method": "greedy", "optimal": False, "lower_bound": None}
 
     if use_solver and len(greedy) > 1:
         try:
-            result = _milp(A, w, pre, goal, greedy, seconds) or result
+            result = _milp(A, w, pre, goal, must, greedy, seconds) or result
         except Exception:  # solver trouble never blocks a plan; greedy stands
             pass
     result["covered"] = float(w[pre | _reach(A, result["chosen"], n)].sum()) / total
     return result
 
 
-def _milp(A, w, pre, goal, greedy, seconds):
+def _milp(A, w, pre, goal, must, greedy, seconds):
     from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import coo_matrix, hstack, identity, vstack
 
     reachable = np.asarray(A.sum(axis=0)).ravel() > 0
-    keep_d = ~pre & reachable
-    di = np.where(keep_d)[0]
+    di = np.where(~pre & reachable)[0]
     sub_d = A[:, di]
     ci = np.where(np.asarray(sub_d.sum(axis=1)).ravel() > 0)[0]
     sub = sub_d[ci]
@@ -271,18 +289,39 @@ def _milp(A, w, pre, goal, greedy, seconds):
     ub = np.concatenate([np.zeros(nd), [np.inf]])
     c = np.concatenate([np.ones(nc), np.zeros(nd)])
     integrality = np.concatenate([np.ones(nc), np.zeros(nd)])
+    y_lb = must[di].astype(float)                 # a barricade must be watched: y = 1
     res = milp(c, constraints=LinearConstraint(M, lb, ub), integrality=integrality,
-               bounds=Bounds(np.zeros(nc + nd), np.ones(nc + nd)),
+               bounds=Bounds(np.concatenate([np.zeros(nc), y_lb]), np.ones(nc + nd)),
                options={"time_limit": float(seconds), "disp": False})
     if res.x is None:
         return None
     chosen = [int(ci[k]) for k in np.where(res.x[:nc] > 0.5)[0]]
-    if float(w[pre | _reach(A, chosen, len(w))].sum()) < goal - 1e-6 or len(chosen) > len(greedy):
+    cov = pre | _reach(A, chosen, len(w))
+    if float(w[cov].sum()) < goal - 1e-6 or (must & ~cov).any() or len(chosen) > len(greedy):
         return None
     bound = getattr(res, "mip_dual_bound", None)
     return {"chosen": chosen, "method": "milp", "optimal": res.status == 0,
             "lower_bound": math.ceil(bound - 1e-6) if bound is not None and np.isfinite(bound) else None,
             "greedy_count": len(greedy)}
+
+
+def max_cover(cand: np.ndarray, dem: np.ndarray, w: np.ndarray, pre: np.ndarray, radius: float,
+              budget: int) -> dict:
+    """The `budget` posts that reach the most (weighted) ground not already watched."""
+    n = len(dem)
+    total = float(w.sum()) or 1.0
+    if budget <= 0 or len(cand) == 0 or n == 0:
+        return {"chosen": [], "method": "budget", "covered": float(w[pre].sum()) / total}
+    A = _matrix(cand, dem, radius)
+    covered, chosen = pre.copy(), []
+    for _ in range(budget):
+        gains = A @ (w * ~covered)
+        best = int(np.argmax(gains))
+        if gains[best] <= 1e-9:
+            break
+        chosen.append(best)
+        covered |= _reach(A, [best], n)
+    return {"chosen": chosen, "method": "budget", "optimal": False, "covered": float(w[covered].sum()) / total}
 
 
 # ---------------------------------------------------------------- main
@@ -312,19 +351,31 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         raise PlanError("The drawn shapes are too small. Draw the area or route again.")
     area_union = unary_union([p for _, p in areas]) if areas else None
     strips = [line.buffer(half_w + d) for _, line, d in routes]
+    route_zone = unary_union(strips) if strips else None
     spectator = unary_union([line.buffer(half_w + d).difference(line.buffer(half_w)) for _, line, d in routes]) \
         if routes else None
-    coverage_area = unary_union(([area_union] if area_union else []) + strips)
-    crowd_area = (area_union.area * s["area_usable_share"] if area_union else 0.0) + \
-        (spectator.difference(area_union).area if spectator is not None and area_union else
-         (spectator.area if spectator is not None else 0.0))
+    drawn = unary_union([g for g in (area_union, route_zone) if g is not None])
     route_len = sum(line.length for _, line, _ in routes)
+    if area_union is not None and area_union.area > 1_000_000:
+        warnings.append(f"The event area is {area_union.area / 1e6:.1f} km², most of a town. Officers are placed "
+                        "where people gather; draw only the streets and spaces the event uses for a tighter plan.")
+
+    # --- roads
+    osm_ok = bool(ctx and ctx.get("available", True) and ctx.get("venues") is not None)
+    roads_m = []
+    if osm_ok:
+        for r in (ctx or {}).get("roads") or []:
+            line = LineString([frame.xy(lng, lat) for lng, lat in r["coords"]])
+            if line.length > 0:
+                roads_m.append((r, line))
+    elif routes or any(f["properties"].get("close_roads") for f, _ in areas):
+        warnings.append("Road data was not available, so crossings and closures were not counted. "
+                        "Add traffic posts by hand or try again.")
 
     # --- places (OpenStreetMap + planner's hotspots)
-    venue_zone = coverage_area.buffer(s["venue_buffer_m"])
+    venue_zone = drawn.buffer(s["venue_buffer_m"])
     excluded = set(excluded_venues or ())
     places = []
-    osm_ok = bool(ctx and ctx.get("available", True) and ctx.get("venues") is not None)
     for v in (ctx or {}).get("venues") or []:
         if v["id"] in excluded:
             continue
@@ -342,10 +393,33 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                        "category": "hotspot", "lat": lat, "lng": lng, "x": x, "y": y, "share": 1.0,
                        "weight": wgt, "source": "planner", "note": f["properties"].get("note") or ""})
     for p in places:
-        p["inside"] = bool(coverage_area.buffer(1).contains(Point(p["x"], p["y"])))
-        p["distance_m"] = 0 if p["inside"] else round(coverage_area.distance(Point(p["x"], p["y"])))
+        p["inside"] = bool(drawn.buffer(1).contains(Point(p["x"], p["y"])))
+        p["distance_m"] = 0 if p["inside"] else round(drawn.distance(Point(p["x"], p["y"])))
     active_bars = sum(1 for p in places if p["category"] == "bar" and p["share"] >= 0.99)
     hospitals = [p for p in places if p["category"] == "hospital"]
+
+    # --- the ground people use inside event areas: streets and busy places, not yards and fields
+    area_ground, streets_only = None, False
+    if area_union is not None:
+        area_ground = area_union.difference(route_zone) if route_zone is not None else area_union
+        if s["area_streets_only"] and roads_m:
+            near = [line for _, line in roads_m if line.intersects(area_ground)]
+            busy = [Point(p["x"], p["y"]).buffer(60) for p in places if p["weight"] >= 1.0]
+            if near:
+                walk = shapely.union_all(np.array(shapely.buffer(np.array(near, dtype=object),
+                                                                 s["street_watch_m"]).tolist() + busy, dtype=object))
+                area_ground = area_ground.intersection(walk)
+                streets_only = True
+        if area_ground.is_empty:
+            area_ground = None
+    coverage_area = unary_union([g for g in (route_zone, area_ground) if g is not None])
+    if coverage_area.is_empty:
+        coverage_area = drawn
+    area_standing = 0.0 if area_ground is None else \
+        (area_ground.area if streets_only else area_ground.area * s["area_usable_share"])
+    route_standing = 0.0 if spectator is None else \
+        (spectator.difference(area_union).area if area_union is not None else spectator.area)
+    crowd_area = area_standing + route_standing
 
     # --- crowd
     density_level = event.get("crowd_density") or "moderate"
@@ -357,9 +431,10 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         attendance = float(entered)
         source = "entered"
     else:
-        attendance = crowd_area * DENSITY.get(density_level, 1.0)
+        estimate_cap = 50_000.0
+        attendance = (min(area_standing, estimate_cap) + route_standing) * DENSITY.get(density_level, 1.0)
         source = "estimated"
-        warnings.append("Attendance is estimated from the area and crowd density. Enter the expected crowd "
+        warnings.append("Attendance is estimated from the drawing and crowd density. Enter the expected crowd "
                         "if you have it (permit, ticket count, last year's figure).")
     if (event.get("weather") == "rain") and source != "scenario":
         attendance *= s["rain_attendance_share"]
@@ -371,23 +446,14 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                         "Check the area (it may be too small) and the crowd safety plan.")
     elif implied >= 2.0:
         warnings.append(f"About {implied:.1f} people per square metre: a dense crowd. Plan crowd-safety measures.")
+    area_crowd = attendance * area_standing / crowd_area if crowd_area > 0 else 0.0
 
     factors, factor, capped = crowd_factors(event, s, times, active_bars)
     if capped:
         warnings.append(f"Factors multiply to more than the cap of {s['multiplier_cap']}; the cap is used. "
                         "An event this demanding needs a commander's own assessment.")
-    radius = s["foot_post_radius_m"] * RADIUS_FACTOR.get(density_level, 1.0)
-
-    # --- roads
-    roads_m = []
-    if osm_ok:
-        for r in (ctx or {}).get("roads") or []:
-            line = LineString([frame.xy(lng, lat) for lng, lat in r["coords"]])
-            if line.length > 0:
-                roads_m.append((r, line))
-    elif routes or any(f["properties"].get("close_roads") for f, _ in areas):
-        warnings.append("Road data was not available, so crossings and closures were not counted. "
-                        "Add traffic posts by hand or try again.")
+    risk_reach = min(1.15, max(0.7, factor ** -0.5)) if s["risk_shrinks_reach"] else 1.0
+    radius = s["foot_post_radius_m"] * RADIUS_FACTOR.get(density_level, 1.0) * risk_reach
 
     posts: list[Post] = []
     for f in feats["post"]:
@@ -489,29 +555,76 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                           reason=f"{listing} (score {score:.1f}, posts start at {s['hotspot_post_threshold']:g})",
                           weight=1 + score))
 
-    # --- coverage: fewest foot posts so the area is within reach
+    # --- coverage: the fewest foot posts, placed where one officer watches the most
     spacing_d = max(12.0, radius / 3)
-    dem = grid_points(coverage_area, spacing_d, 6000)
-    extra_d = [points_along(line, spacing_d, (half_w + d / 2, -(half_w + d / 2))) for _, line, d in routes]
-    if extra_d:
-        dem = np.vstack([dem] + extra_d) if len(dem) else np.vstack(extra_d)
     spacing_c = max(15.0, radius / 2)
-    cand = grid_points(coverage_area, spacing_c, 2500)
-    extra_c = [points_along(line, spacing_c, (half_w + 2, -(half_w + 2))) for _, line, _ in routes]
-    if extra_c:
-        cand = np.vstack([cand] + extra_c) if len(cand) else np.vstack(extra_c)
-    w = np.ones(len(dem))
-    if scored and len(dem):
-        pv = np.array([[p["x"], p["y"]] for p in scored])
-        pw = np.array([p["weight"] for p in scored])
-        dist = np.sqrt(((dem[:, None, :] - pv[None, :, :]) ** 2).sum(axis=2))
-        w = w + (falloff(dist) * pw[None, :]).sum(axis=1)
-    pre = np.zeros(len(dem), dtype=bool)
-    for p in posts:
-        if p.cover_r > 0 and len(dem):
-            pre |= ((dem[:, 0] - p.x) ** 2 + (dem[:, 1] - p.y) ** 2) <= p.cover_r ** 2
-    cover = solve_cover(cand, dem, w, pre, radius, s["coverage_target"], use_solver, solver_seconds) \
-        if len(dem) else {"chosen": [], "method": "none", "optimal": True, "covered": 1.0}
+    empty = np.zeros((0, 2))
+
+    def weights(pts: np.ndarray) -> np.ndarray:
+        w = np.ones(len(pts))
+        if scored and len(pts):
+            pv = np.array([[p["x"], p["y"]] for p in scored])
+            pw = np.array([p["weight"] for p in scored])
+            dist = np.sqrt(((pts[:, None, :] - pv[None, :, :]) ** 2).sum(axis=2))
+            w = w + (falloff(dist) * pw[None, :]).sum(axis=1)
+        return w
+
+    def watched(pts: np.ndarray, spots: list[tuple[float, float, float]]) -> np.ndarray:
+        out = np.zeros(len(pts), dtype=bool)
+        for x, y, r in spots:
+            if r > 0 and len(pts):
+                out |= ((pts[:, 0] - x) ** 2 + (pts[:, 1] - y) ** 2) <= r * r
+        return out
+
+    cand_parts = [grid_points(coverage_area, spacing_c, 2500)]
+    cand_parts += [points_along(line, spacing_c, (half_w + 2, -(half_w + 2))) for _, line, _ in routes]
+    corners = {}
+    for _, line in roads_m:                     # street corners: where an officer sees two ways
+        for x, y in line.coords:
+            key = (round(x / 5), round(y / 5))
+            if key not in corners and coverage_area.contains(Point(x, y)):
+                corners[key] = (x, y)
+    if corners:
+        cand_parts.append(np.array(list(corners.values())))
+    cand = np.vstack([c for c in cand_parts if len(c)]) if any(len(c) for c in cand_parts) else empty
+    fixed_spots = [(p.x, p.y, p.cover_r) for p in posts]
+
+    barricades = [p for p in posts if p.type == "barricade"]
+    route_dem = grid_points(route_zone, spacing_d, 4000) if route_zone is not None else empty
+    extra_d = [points_along(line, spacing_d, (half_w + d / 2, -(half_w + d / 2))) for _, line, d in routes]
+    must_pts = np.array([[p.x, p.y] for p in barricades]) if barricades and s["barricades_must_be_watched"] else empty
+    parts = [x for x in [route_dem, *extra_d, must_pts] if len(x)]
+    route_dem = np.vstack(parts) if parts else empty
+    must = np.zeros(len(route_dem), dtype=bool)
+    if len(must_pts):
+        must[-len(must_pts):] = True
+    if len(route_dem):
+        cover_r = solve_cover(cand, route_dem, weights(route_dem), watched(route_dem, fixed_spots), radius,
+                              s["coverage_target"], use_solver, solver_seconds, must=must)
+    else:
+        cover_r = {"chosen": [], "method": "none", "optimal": True, "covered": 1.0}
+    route_chosen = list(cover_r["chosen"])
+
+    area_info, area_chosen = None, []
+    if area_ground is not None:
+        area_dem = grid_points(area_ground, spacing_d, 6000)
+        if len(area_dem):
+            w_a = weights(area_dem)
+            pre_a = watched(area_dem, fixed_spots + [(cand[c, 0], cand[c, 1], radius) for c in route_chosen])
+            budget = max(1, math.ceil(area_crowd * factor / s["attendees_per_officer"])) if area_crowd > 0 else 1
+            quick = solve_cover(cand, area_dem, w_a, pre_a, radius, s["coverage_target"], False, 0)
+            if len(quick["chosen"]) > budget:
+                res_a, capped_area = max_cover(cand, area_dem, w_a, pre_a, radius, budget), True
+            else:
+                res_a = solve_cover(cand, area_dem, w_a, pre_a, radius, s["coverage_target"], use_solver,
+                                    solver_seconds) if len(quick["chosen"]) > 1 else quick
+                capped_area = False
+            area_chosen = [c for c in res_a["chosen"] if c not in route_chosen]
+            area_info = {"posts": len(area_chosen), "covered_share": round(res_a["covered"], 3),
+                         "budget": budget, "capped": capped_area, "uncapped_posts": len(quick["chosen"]),
+                         "crowd": round(area_crowd), "method": res_a["method"],
+                         "optimal": bool(res_a.get("optimal")), "ground_m2": round(area_ground.area),
+                         "streets_only": streets_only}
 
     def street_near(x, y) -> str:
         pt = Point(x, y)
@@ -523,23 +636,30 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                    default=(1e9, ""))
         return best[1] if best[0] <= 35 else ""
 
-    for n, c in enumerate(cover["chosen"], start=1):
+    for n, c in enumerate(route_chosen + area_chosen, start=1):
         x, y = float(cand[c, 0]), float(cand[c, 1])
         street, place = street_near(x, y), place_near(x, y)
         label = f"Foot post {n}" + (f" — {street}" if street else "") + (f" near {place}" if place else "")
         wt = 1.0
         if scored:
             wt += float(sum(falloff(math.hypot(p["x"] - x, p["y"] - y)) * p["weight"] for p in scored))
+        near_b = [b.name.split(" at ")[-1] for b in barricades if math.hypot(b.x - x, b.y - y) <= radius]
+        if c in route_chosen:
+            why = f"Watches this stretch of the route within {radius:.0f} m"
+            if near_b:
+                why += f" and the barricade{'s' if len(near_b) > 1 else ''} at {', '.join(near_b[:3])}"
+        else:
+            why = f"Placed where one officer reaches the most people and busy places in the area ({radius:.0f} m)"
         posts.append(Post(id=f"foot:{n}", type="foot", name=label[:80], x=x, y=y,
-                          officers=s["officers_per_foot_post"], cover_r=radius, weight=wt,
-                          reason=f"Keeps this part of the area within {radius:.0f} m of an officer"))
+                          officers=s["officers_per_foot_post"], cover_r=radius, weight=wt, reason=why,
+                          meta={"zone": "route" if c in route_chosen else "area"}))
 
     # --- people
     posted = sum(p.officers for p in posts)
     crowd_needed = math.ceil(attendance * factor / s["attendees_per_officer"]) if attendance > 0 else 0
-    extra = max(0, crowd_needed - posted)
-    reserve = 0
-    if extra:
+    extra = reserve = 0
+    if s["crowd_ratio_floor"] and crowd_needed > posted:
+        extra = crowd_needed - posted
         targets = sorted([p for p in posts if p.type in ("foot", "hotspot", "staging", "dispersal")],
                          key=lambda p: -p.weight)
         left = extra
@@ -553,11 +673,23 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
             if not moved:
                 break
         reserve = left
-    response = s["response_team_size"] if attendance >= s["response_team_min_attendance"] else 0
+
+    station = None
+    if s.get("station_lat") is not None and s.get("station_lng") is not None:
+        sx, sy = frame.xy(float(s["station_lng"]), float(s["station_lat"]))
+        station = {"name": s.get("station_name") or "the police station", "lat": float(s["station_lat"]),
+                   "lng": float(s["station_lng"]), "distance_m": round(drawn.distance(Point(sx, sy)))}
+    backup = bool(s["standby_at_station"]) and (station is None or station["distance_m"] <= s["standby_reach_m"])
+    if s["standby_at_station"] and station and not backup:
+        warnings.append(f"{station['name']} is {station['distance_m'] / 1000:.1f} km from the event, beyond the "
+                        f"{s['standby_reach_m'] / 1000:.1f} km standby reach, so the detail carries a response team.")
+    response = 0 if backup else (s["response_team_size"] if attendance >= s["response_team_min_attendance"] else 0)
     static = posted + extra
     field_total = static + response
     duty_hours = (times["release"] - times["report"]).total_seconds() / 3600
     relief = math.ceil(static / s["break_relief_ratio"]) if duty_hours > s["break_relief_after_hours"] and static else 0
+    if backup and s["standby_covers_breaks"]:
+        relief = 0
     field_on_duty = field_total + relief
     supervisors = max(1, math.ceil(field_on_duty / s["supervisor_span"])) if field_on_duty else 0
     command = 1 if field_on_duty + supervisors >= s["command_threshold"] else 0
@@ -590,55 +722,94 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         "ends": [p for p in posts if p.type in ("staging", "dispersal")],
         "hotspot": [p for p in posts if p.type == "hotspot"],
         "planner": [p for p in posts if p.source == "planner"],
-        "foot": [p for p in posts if p.type == "foot"],
+        "foot_route": [p for p in posts if p.type == "foot" and p.meta.get("zone") == "route"],
+        "foot_area": [p for p in posts if p.type == "foot" and p.meta.get("zone") == "area"],
     }
     breakdown = []
 
-    def add_line(key, label, count, detail):
-        if count or key in ("foot",):
+    def add_line(key, label, count, detail, always=False):
+        if count or always:
             breakdown.append({"key": key, "label": label, "count": int(count), "detail": detail})
+
+    def plural(n, word):
+        return f"{n} {word}{'' if n == 1 else 's'}"
 
     tr = groups["traffic"]
     maj = [p for p in tr if p.meta.get("major")]
-    add_line("traffic", "Traffic control at closures", sum(p.officers for p in tr),
-         f"{len(tr)} intersection{'s' if len(tr) != 1 else ''}"
-         + (f": {len(maj)} on major roads × {s['major_crossing_officers']}, "
-            f"{len(tr) - len(maj)} side streets × {s['minor_crossing_officers']}" if tr else ""))
-    add_line("ends", "Staging and dispersal areas", sum(p.officers for p in groups["ends"]),
-         f"{len(groups['ends'])} post{'s' if len(groups['ends']) != 1 else ''} × {s['route_end_posts']}")
-    add_line("hotspot", "Busy places nearby", sum(p.officers for p in groups["hotspot"]),
-         f"{len(groups['hotspot'])} cluster{'s' if len(groups['hotspot']) != 1 else ''} of bars, venues or "
-         "attractions scored high enough for their own post")
-    add_line("planner", "Posts you placed", sum(p.officers for p in groups["planner"]),
-         f"{len(groups['planner'])} post{'s' if len(groups['planner']) != 1 else ''}")
-    method = {"milp": "proven fewest" if cover.get("optimal") else "best found by the solver in time",
-              "greedy": "near-fewest (greedy method)", "none": "the posts above already reach it"}[cover["method"]]
-    add_line("foot", "Foot posts covering the area", sum(p.officers for p in groups["foot"]),
-         f"{len(groups['foot'])} post{'s' if len(groups['foot']) != 1 else ''} put {cover['covered']*100:.0f}% of "
-         f"the area within {radius:.0f} m of an officer ({method})")
-    add_line("reinforce", "Crowd-size reinforcement", extra,
-         f"The crowd needs {crowd_needed}, the posts give {posted}; the difference doubles up the busiest posts"
-         + (f" with {reserve} held in reserve" if reserve else ""))
-    add_line("response", "Response team", response, f"Mobile unit for calls inside the event (crowds of "
-         f"{s['response_team_min_attendance']:,}+)")
-    add_line("relief", "Break relief", relief, f"1 per {s['break_relief_ratio']} posted officers for a "
-         f"{duty_hours:.1f}-hour detail")
-    add_line("supervisors", f"Supervisors ({s['rank_titles']['supervisor']})", supervisors,
-         f"1 per {s['supervisor_span']} officers")
-    add_line("command", f"Event command ({s['rank_titles']['command']})", command,
-         f"Added at {s['command_threshold']}+ people on the detail")
-    if barr := groups["barricade"]:
+    add_line("traffic", "Officers at closed intersections", sum(p.officers for p in tr),
+             plural(len(tr), "intersection") + (f": {len(maj)} on major roads × {s['major_crossing_officers']}" if maj else "")
+             + (f", {len(tr) - len(maj)} side streets × {s['minor_crossing_officers']}" if len(tr) > len(maj) else "")
+             + (". They also watch the crowd on their corner" if s["traffic_post_coverage_share"] >= 1 else ""))
+    barr = groups["barricade"]
+    if barr:
+        watched_all = s["barricades_must_be_watched"]
         breakdown.append({"key": "barricade", "label": "Side streets barricaded (no officer)", "count": 0,
-                          "detail": f"{len(barr)} barricade point{'s' if len(barr) != 1 else ''}"})
+                          "detail": plural(len(barr), "barricade")
+                          + (f", each within {radius:.0f} m of an officer who watches it" if watched_all else "")})
+    add_line("ends", "Staging and dispersal areas", sum(p.officers for p in groups["ends"]),
+             f"{plural(len(groups['ends']), 'post')} × {s['route_end_posts']}")
+    add_line("hotspot", "Busy places nearby", sum(p.officers for p in groups["hotspot"]),
+             f"{plural(len(groups['hotspot']), 'cluster')} of bars, venues or attractions busy enough for "
+             "their own officer")
+    add_line("planner", "Posts you placed", sum(p.officers for p in groups["planner"]),
+             plural(len(groups["planner"]), "post"))
+    method = {"milp": "proven fewest" if cover_r.get("optimal") else "best found by the solver in time",
+              "greedy": "near-fewest", "none": "the posts above already reach it"}.get(cover_r["method"], "")
+    if routes:
+        fr = groups["foot_route"]
+        add_line("foot_route", "Foot posts along the route", sum(p.officers for p in fr),
+                 f"{plural(len(fr), 'post')} so {cover_r['covered'] * 100:.0f}% of the route"
+                 + (" and every barricade" if barr and s["barricades_must_be_watched"] else "")
+                 + f" is within {radius:.0f} m of an officer ({method})", always=True)
+    if area_info:
+        fa = groups["foot_area"]
+        if area_info["capped"]:
+            d = (f"{plural(len(fa), 'post')}, capped at what {area_info['crowd']:,} people need "
+                 f"(1 per {s['attendees_per_officer']} × {factor:.2f}) and placed where each reaches the most "
+                 f"people and busy places; covering all of it would take {area_info['uncapped_posts']}")
+        else:
+            d = (f"{plural(len(fa), 'post')} put {area_info['covered_share'] * 100:.0f}% of the area's "
+                 f"{'streets and busy places' if area_info['streets_only'] else 'ground'} within {radius:.0f} m")
+        add_line("foot_area", "Foot posts in the event area", sum(p.officers for p in fa), d, always=True)
+    add_line("reinforce", "Crowd-size reinforcement", extra,
+             f"Department minimum of 1 per {s['attendees_per_officer']}: the crowd needs {crowd_needed}, the posts "
+             f"give {posted}" + (f"; {reserve} held in reserve" if reserve else ""))
+    if backup:
+        where = (f"{station['name']}, {station['distance_m']:,} m away" if station
+                 else "the station (set its location in Settings to check the distance)")
+        breakdown.append({"key": "backup", "label": "Backup: standby officers at the station", "count": 0,
+                          "detail": f"{where}; they answer calls and surges"
+                                    + (" and cover breaks" if s["standby_covers_breaks"] else "")
+                                    + ", so the detail carries no response team"
+                                    + (" or relief officers" if s["standby_covers_breaks"] else "")})
+    add_line("response", "Response team", response, f"Mobile unit for calls inside the event (crowds of "
+             f"{s['response_team_min_attendance']:,}+)")
+    add_line("relief", "Break relief", relief, f"1 per {s['break_relief_ratio']} posted officers for a "
+             f"{duty_hours:.1f}-hour detail")
+    add_line("supervisors", f"Supervisors ({s['rank_titles']['supervisor']})", supervisors,
+             f"1 per {s['supervisor_span']} officers")
+    add_line("command", f"Event command ({s['rank_titles']['command']})", command,
+             f"Added at {s['command_threshold']}+ people on the detail")
 
-    driver = ("crowd" if extra else "coverage")
-    explanation = [
-        (f"Coverage drives this number: covering the area and its closures takes {posted} officers on posts, "
-         f"more than the {crowd_needed} the crowd alone would need."
-         if driver == "coverage" else
-         f"Crowd size drives this number: {attendance:,.0f} people × factor {factor:.2f} ÷ "
-         f"{s['attendees_per_officer']} per officer = {crowd_needed}, more than the {posted} the posts need."),
-    ]
+    driver = "crowd" if extra else "placement"
+    if driver == "crowd":
+        first = (f"Crowd size drives this number: the department minimum of 1 officer per "
+                 f"{s['attendees_per_officer']} (× {factor:.2f}) needs {crowd_needed}, more than the {posted} the "
+                 "posts need.")
+    else:
+        first = (f"Placement decides this number: {posted} officers on posts cover the "
+                 + ("route, closures and busy spots" if routes else "busy parts of the area")
+                 + (", and each barricaded side street is watched by an officer nearby" if barr else "")
+                 + f". For comparison, a flat 1 officer per {s['attendees_per_officer']} people would call for "
+                 f"{crowd_needed}.")
+    explanation = [first]
+    if area_info and area_info["capped"]:
+        explanation.append(f"The event area is far bigger than {area_info['crowd']:,} people use, so its foot posts "
+                           f"are capped at {area_info['budget']} and placed where they reach the most people and "
+                           "places" + ("; standby at the station covers the rest." if backup else "."))
+    if risk_reach < 0.999:
+        explanation.append(f"Risk factors ({factor:.2f}) bring officers closer together: reach "
+                           f"{radius:.0f} m instead of {radius / risk_reach:.0f} m.")
     if places:
         top = sorted(places, key=lambda p: -p["weight"])[:3]
         explanation.append("Busiest places nearby: " + ", ".join(
@@ -670,6 +841,7 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         "field_officers": field_total + relief, "supervisors": supervisors, "command": command,
         "posted": posted, "crowd_needed": crowd_needed, "reinforcement": extra, "reserve": reserve,
         "response": response, "relief": relief, "barricades": len(groups["barricade"]), "driver": driver,
+        "backup_at_station": backup,
     }
     result = {
         "summary": summary,
@@ -680,11 +852,16 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         "factor_capped": capped,
         "crowd": {"attendance": round(attendance), "source": source, "density_level": density_level,
                   "standing_area_m2": round(crowd_area), "coverage_area_m2": round(coverage_area.area),
-                  "route_length_m": round(route_len), "people_per_m2": round(implied, 2)},
-        "coverage": {"radius_m": round(radius), "method": cover["method"], "optimal": cover.get("optimal", False),
-                     "lower_bound": cover.get("lower_bound"), "greedy_count": cover.get("greedy_count"),
-                     "covered_share": round(cover["covered"], 3), "target": s["coverage_target"],
-                     "foot_posts": len(groups["foot"])},
+                  "route_length_m": round(route_len), "people_per_m2": round(implied, 2),
+                  "ratio_reference": crowd_needed},
+        "coverage": {"radius_m": round(radius), "risk_reach": round(risk_reach, 3),
+                     "method": cover_r["method"], "optimal": bool(cover_r.get("optimal")),
+                     "lower_bound": cover_r.get("lower_bound"), "greedy_count": cover_r.get("greedy_count"),
+                     "covered_share": round(cover_r["covered"] if routes or not area_info
+                                            else area_info["covered_share"], 3),
+                     "target": s["coverage_target"],
+                     "foot_posts": len(groups["foot_route"]) + len(groups["foot_area"]), "area": area_info},
+        "station": station,
         "posts": out_posts,
         "places": [{k: p[k] for k in ("id", "name", "category", "lat", "lng", "weight", "share", "source",
                                       "inside", "distance_m")} | {"cluster": p.get("cluster"),

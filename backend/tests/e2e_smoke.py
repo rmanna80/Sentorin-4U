@@ -109,7 +109,8 @@ def main() -> int:
             total = int(page.inner_text("#result .big"))
             posts = page.locator("#result .posts li").count()
             print(f"calculated: {total} on duty, {posts} posts")
-            assert total > 10 and posts >= 10
+            assert total >= 5 and posts >= 8
+            assert "Placement decides" in page.inner_text("#result .driver")
             page.locator("#result .posts li").first.click()
             page.wait_for_selector(".leaflet-popup-content")
             page.evaluate("detailMap.setView([41.4, -74.3295], 16)")
@@ -144,7 +145,18 @@ def main() -> int:
             page.click("#btnSettings")
             page.wait_for_selector("#dlgSettings[open] input[name='attendees_per_officer']")
             page.screenshot(path=str(SHOTS / "3-settings.png"))
-            page.click("#dlgSettings [data-close]")
+            page.fill("#settingsForm input[name='station_name']", "Village PD")
+            page.click("#btnPickStation")                      # then click the station on the map
+            page.evaluate("detailMap.setView([41.4, -74.3285], 16)")
+            page.wait_for_timeout(300)
+            page.mouse.click(*px(41.4012, -74.3301))
+            page.wait_for_selector("#dlgSettings[open]")
+            assert page.input_value("#settingsForm input[name='station_lat']").startswith("41.40")
+            page.click("#btnSaveSettings")
+            page.wait_for_selector(".pin.station")
+            page.click("#btnCalc")
+            page.wait_for_function("document.querySelector('#result').textContent.includes('Village PD')")
+            print("backup:", [t for t in page.locator("#result table.breakdown tr").all_inner_texts() if "Backup" in t][0].replace("\n", " ")[:120])
 
             mobile = browser.new_page(viewport={"width": 390, "height": 844})
             mobile.route("**/*tile.openstreetmap.org/**", lambda r: r.fulfill(body=PNG, content_type="image/png"))

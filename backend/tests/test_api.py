@@ -57,7 +57,7 @@ def test_plan_lifecycle_and_muster_pull(make_client):
     assert all(uuid.UUID(s["slot_id"]) for s in slots)
     assert all(len(pos["post"]) <= 80 and len(pos["note"]) <= 500 for pos in one["positions"])
     ranks = {pos["rank_title"] for pos in one["positions"]}
-    assert {"Officer", "Sergeant", "Lieutenant"} <= ranks
+    assert {"Officer", "Sergeant"} <= ranks
 
     # editing after approval: Muster still sees the approved version, flagged
     body = plan_body()

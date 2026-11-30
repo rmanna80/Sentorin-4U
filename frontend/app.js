@@ -493,8 +493,9 @@
       <table class="breakdown"><tbody>${rows}<tr class="total"><td>Total on duty</td><td class="n">${s.on_duty}</td></tr></tbody></table>
       <div class="sub">Crowd</div>
       <p class="facts">${fmt(c.attendance)} expected (${c.source}) · ${esc(c.density_level)} crowd · ${c.people_per_m2} people/m² of ${fmt(c.standing_area_m2)} m² standing room${c.route_length_m ? ` · ${fmt(c.route_length_m)} m of route` : ""}.
-        Foot-post reach ${r.coverage.radius_m} m; ${Math.round(r.coverage.covered_share * 100)}% of the area within reach${r.coverage.method === "milp" && r.coverage.optimal ? " (proven fewest posts)" : ""}.</p>
-      <div class="sub">Factors on the crowd ratio${base ? ` (base: 1 officer per ${fmt(base)})` : ""}</div>
+        Each officer watches about ${r.coverage.radius_m} m${r.coverage.risk_reach < 0.999 ? " (closer together because of the risk factors)" : ""}.</p>
+      <div class="sub">Risk factors</div>
+      <p class="facts" style="margin-bottom:6px">They bring officers closer together${r.coverage.area ? " and set how many foot posts an event area gets" : ""}. For comparison, a flat 1 officer per ${fmt(base || 500)} people would call for ${fmt(c.ratio_reference)}.</p>
       <ul class="factors">${r.factors.length ? r.factors.map((f) => `<li><span class="x">× ${f.value.toFixed(2)}</span><span>${esc(f.label)}</span></li>`).join("") + `<li><span class="x">= ${r.combined_factor.toFixed(2)}</span><span>combined${r.factor_capped ? " (capped)" : ""}</span></li>` : '<li class="muted">None: an ordinary day and event.</li>'}</ul>
       ${r.explanation.length > 1 ? `<p class="facts" style="margin-top:8px">${esc(r.explanation.slice(1).join(" "))}</p>` : ""}
       <div class="sub">Through the day</div>
@@ -717,9 +718,11 @@
   // ------------------------------------------------------------------ settings
   const SETTINGS_SPEC = [
     ["Agency", [["agency_name", "Agency name", "text"], ["agency_code", "Agency code in Muster", "text", "Letters, digits, hyphens (e.g. VGPD)"], ["timezone", "Time zone", "text", "e.g. America/New_York"]]],
-    ["Crowd", [["attendees_per_officer", "Attendees per officer", "number", "Default 500 (CNA calculator, from the Special Events Contingency Planning Job Aids Manual)"], ["multiplier_cap", "Cap on combined factors", "number"], ["alcohol_factor", "Alcohol served ×", "number"], ["night_factor", "Runs into the night ×", "number"], ["weekend_night_factor", "Friday/Saturday night ×", "number"], ["high_activity_day_factor", "High-activity day ×", "number", "July 4th, New Year's Eve, St. Patrick's Day…"], ["holiday_factor", "Other federal holiday ×", "number"], ["vip_factor", "VIP attending ×", "number"], ["rain_attendance_share", "Crowd share when rain is likely", "number", "0.85 = 15% smaller"], ["spectator_depth_m", "Parade crowd depth each side (m)", "number"], ["area_usable_share", "Standing share of a drawn area", "number", "0.5 = half (buildings, lots)"]]],
-    ["Coverage", [["foot_post_radius_m", "Foot-post reach (m)", "number", "How far one officer is expected to watch and reach"], ["officers_per_foot_post", "Officers per foot post", "number", "2 = pairs"], ["coverage_target", "Share of the area to cover", "number", "0.95 = 95%"], ["traffic_post_coverage_share", "Traffic officer's crowd reach share", "number"], ["venue_buffer_m", "Count places this far outside (m)", "number"], ["hotspot_post_threshold", "Busy-spot score for its own post", "number", "Two bars at night score 6"]]],
-    ["Roads", [["major_crossing_officers", "Officers at major-road closures", "number"], ["minor_crossing_officers", "Officers at side-street closures", "number", "0 = barricade only"], ["route_end_posts", "Officers at staging and at dispersal", "number"]]],
+    ["Station and standby", [["station_name", "Station name", "text", "e.g. Goshen Police Department"], ["station_lat", "Station latitude", "coord"], ["station_lng", "Station longitude", "coord", "Use Pick on map below"],
+      ["standby_at_station", "Officers on standby at the station back up the detail", "checkbox", "No response team on the detail when the event is within reach"], ["standby_reach_m", "Standby reach (m)", "number", "2,500 m ≈ a few minutes' drive"], ["standby_covers_breaks", "Standby officers cover breaks", "checkbox"]]],
+    ["Crowd", [["attendees_per_officer", "Attendees per officer", "number", "Default 500 (CNA calculator, from the Special Events Contingency Planning Job Aids Manual). Caps foot posts in a large event area; shown for comparison"], ["crowd_ratio_floor", "Also use it as a minimum headcount", "checkbox", "Off: placement decides the number"], ["multiplier_cap", "Cap on combined factors", "number"], ["alcohol_factor", "Alcohol served ×", "number"], ["night_factor", "Runs into the night ×", "number"], ["weekend_night_factor", "Friday/Saturday night ×", "number"], ["high_activity_day_factor", "High-activity day ×", "number", "July 4th, New Year's Eve, St. Patrick's Day…"], ["holiday_factor", "Other federal holiday ×", "number"], ["vip_factor", "VIP attending ×", "number"], ["rain_attendance_share", "Crowd share when rain is likely", "number", "0.85 = 15% smaller"], ["spectator_depth_m", "Parade crowd depth each side (m)", "number"], ["area_usable_share", "Standing share of a drawn area", "number", "0.5 = half (buildings, lots)"]]],
+    ["Coverage", [["foot_post_radius_m", "Foot-post reach (m)", "number", "How far one officer is expected to watch and reach"], ["risk_shrinks_reach", "Risk factors bring officers closer together", "checkbox"], ["area_streets_only", "In event areas, cover streets and busy places only", "checkbox", "Not yards, fields or water"], ["officers_per_foot_post", "Officers per foot post", "number", "2 = pairs"], ["coverage_target", "Share of the area to cover", "number", "0.95 = 95%"], ["traffic_post_coverage_share", "Traffic officer's crowd reach share", "number"], ["venue_buffer_m", "Count places this far outside (m)", "number"], ["hotspot_post_threshold", "Busy-spot score for its own post", "number", "Two bars at night score 6"]]],
+    ["Roads", [["major_crossing_officers", "Officers at major-road closures", "number"], ["minor_crossing_officers", "Officers at side-street closures", "number", "0 = barricade; an officer nearby watches it"], ["barricades_must_be_watched", "Every barricade within reach of an officer", "checkbox"], ["route_end_posts", "Officers at staging and at dispersal", "number"]]],
     ["People and time", [["supervisor_span", "Officers per supervisor", "number"], ["command_threshold", "Add event command at (people)", "number"], ["response_team_size", "Response team size", "number"], ["response_team_min_attendance", "Response team from crowds of", "number"], ["break_relief_after_hours", "Break relief after (hours)", "number"], ["break_relief_ratio", "Posted officers per relief officer", "number"], ["max_shift_hours", "Longest shift (hours)", "number"], ["pre_event_minutes", "Closures and staging start (min before)", "number"], ["foot_post_lead_minutes", "Foot posts start (min before)", "number"], ["dispersal_minutes", "Dispersal lasts (min after)", "number"]]],
   ];
   const DICT_SPEC = [["rank_titles", "Rank titles sent to Muster", "text"], ["venue_weights", "How much each kind of place matters", "number"], ["event_type_factors", "Event type ×", "number"]];
@@ -728,12 +731,15 @@
     try {
       const [{ settings }, cal] = await Promise.all([api("/api/settings"), api("/api/calibration")]);
       const f = $("#settingsForm");
-      f.innerHTML = SETTINGS_SPEC.map(([legend, fields]) => `<fieldset><legend>${legend}</legend>${fields.map(([k, label, type, help]) =>
-        `<label>${esc(label)}<input name="${k}" type="${type}" ${type === "number" ? 'step="any" min="0"' : ""} value="${esc(settings[k])}">${help ? `<small>${esc(help)}</small>` : ""}</label>`).join("")}</fieldset>`).join("")
+      const field = ([k, label, type, help]) => type === "checkbox"
+        ? `<label class="check-row"><span><input name="${k}" type="checkbox" ${settings[k] ? "checked" : ""}> ${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</label>`
+        : `<label>${esc(label)}<input name="${k}" type="${type === "coord" ? "number" : type}" ${type === "number" ? 'step="any" min="0"' : type === "coord" ? 'step="any" data-nullable="1"' : ""} value="${esc(settings[k] ?? "")}">${help ? `<small>${esc(help)}</small>` : ""}</label>`;
+      f.innerHTML = SETTINGS_SPEC.map(([legend, fields]) => `<fieldset><legend>${legend}</legend>${fields.map(field).join("")}${legend === "Station and standby" ? '<div class="pick"><button type="button" class="ghost small" id="btnPickStation">Pick on map</button></div>' : ""}</fieldset>`).join("")
         + DICT_SPEC.map(([k, legend, type]) => `<fieldset><legend>${legend}</legend>${Object.entries(settings[k]).map(([kk, vv]) =>
           `<label>${esc(kk.replace(/_/g, " "))}<input data-dict="${k}" name="${k}.${esc(kk)}" type="${type}" ${type === "number" ? 'step="any" min="0"' : ""} value="${esc(vv)}"></label>`).join("")}</fieldset>`).join("")
         + `<fieldset><legend>Department dates</legend><label style="grid-column:1/-1">One per line: date (MM-DD or YYYY-MM-DD) | name | factor
           <textarea name="custom_dates" rows="4" placeholder="06-12 | Homecoming weekend | 1.3">${esc((settings.custom_dates || []).map((d) => `${d.date} | ${d.name} | ${d.factor}`).join("\n"))}</textarea></label></fieldset>`;
+      $("#btnPickStation").addEventListener("click", pickStation);
       $("#calibration").innerHTML = cal.events ? `<b>From ${cal.events} after-action record${cal.events === 1 ? "" : "s"}:</b> ${cal.suggestions.map(esc).join(" ") || "no suggestions yet."}` : "";
       $("#dlgSettings").showModal();
     } catch (err) { toast(err.message, true); }
@@ -751,6 +757,10 @@
       } else if (el.name === "custom_dates") {
         out.custom_dates = el.value.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[0])
           .map(([date, name, factor]) => ({ date, name: name || "Department date", factor: Number(factor) || 1 }));
+      } else if (el.type === "checkbox") {
+        out[el.name] = el.checked;
+      } else if (el.dataset.nullable) {
+        out[el.name] = el.value === "" ? null : Number(el.value);
       } else {
         out[el.name] = el.type === "number" ? Number(el.value) : el.value;
       }
@@ -786,9 +796,34 @@
   document.addEventListener("click", (e) => { if (!e.target.closest("#searchForm")) $("#searchResults").hidden = true; });
 
   // ------------------------------------------------------------------ start
+  function pickStation() {
+    $("#dlgSettings").close();
+    const hint = $("#toolHint");
+    hint.hidden = false;
+    hint.textContent = "Click the police station on the map.";
+    map.once("click", (e) => {
+      hint.hidden = true;
+      const f = $("#settingsForm");
+      f.elements.station_lat.value = e.latlng.lat.toFixed(6);
+      f.elements.station_lng.value = e.latlng.lng.toFixed(6);
+      $("#dlgSettings").showModal();
+    });
+  }
+
+  const stationLayer = L.layerGroup().addTo(map);
+  function drawStation(settings) {
+    stationLayer.clearLayers();
+    if (settings.station_lat == null || settings.station_lng == null) return;
+    L.marker([settings.station_lat, settings.station_lng], {
+      pmIgnore: true, zIndexOffset: 400,
+      icon: L.divIcon({ className: "", html: '<div class="pin square station" style="width:30px;height:30px"><span>PD</span></div>', iconSize: [30, 30], iconAnchor: [15, 15] }),
+    }).bindTooltip(`${esc(settings.station_name || "Police station")}: standby backs up the detail`).addTo(stationLayer);
+  }
+
   async function loadMeta() {
     const [meta, { settings }] = await Promise.all([api("/api/meta"), api("/api/settings")]);
     state.meta = { ...meta, attendees_per_officer: settings.attendees_per_officer, spectator_depth: settings.spectator_depth_m };
+    drawStation(settings);
     $("#agencyName").textContent = meta.agency_name;
     const sel = $("#eventType");
     const current = sel.value;

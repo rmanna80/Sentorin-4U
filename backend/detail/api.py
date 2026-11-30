@@ -249,6 +249,12 @@ def put_settings(request: Request, body: dict):
             v = [{"date": str(x.get("date", ""))[:10], "name": str(x.get("name", ""))[:80],
                   "factor": float(x.get("factor", 1))} for x in v if isinstance(x, dict) and x.get("date")]
         clean[k] = v
+    for k, lo, hi in (("station_lat", -90, 90), ("station_lng", -180, 180)):
+        if k in body:
+            v = body[k]
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi):
+                raise HTTPException(400, f"{k}: must be empty or between {lo} and {hi}")
+            clean[k] = v
     if "agency_code" in clean and clean["agency_code"] and not all(c.isalnum() or c == "-" for c in clean["agency_code"]):
         raise HTTPException(400, "agency_code: letters, digits and hyphens only (as in Muster)")
     if "timezone" in clean:

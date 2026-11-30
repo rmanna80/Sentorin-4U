@@ -60,7 +60,7 @@ def test_browser_fetched_map_data_is_used(make_client, monkeypatch):
 
     result = c.post("/api/compute", json=body).json()
     assert result["map_data"]["available"] is True
-    assert len([p for p in result["posts"] if p["type"] == "traffic"]) == 7
+    assert len([p for p in result["posts"] if p["type"] in ("traffic", "barricade")]) == 7
 
 
 def test_import_rejects_nonsense_boxes(make_client):

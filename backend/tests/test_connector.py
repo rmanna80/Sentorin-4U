@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import JULY4, PARADE_ROUTE, fc, route
+from conftest import JULY4, PARADE_ROUTE, fc, point, route
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "integrations" / "muster"))
@@ -42,11 +42,13 @@ def test_shift_rows_fit_muster_limits(make_client):
 def test_reapproval_changes_only_what_changed(make_client):
     c = make_client()
     p, first = approved_request(c, attendance=3000)
-    body = {"name": "Parade", "features": fc(route(PARADE_ROUTE)), "event": {**JULY4, "expected_attendance": 30000}}
+    reviewing_stand = point("post", 200, 20, name="Reviewing stand", post_type="fixed", officers=2)
+    body = {"name": "Parade", "features": fc(route(PARADE_ROUTE), reviewing_stand),
+            "event": {**JULY4, "expected_attendance": 3000}}
     c.put(f"/api/plans/{p['id']}", json=body)
     second = c.post(f"/api/plans/{p['id']}/approve", json={"approved_by": "Lt. Example"}).json()["approved_payload"]
     ch = plan_changes(first, second)
-    assert ch["create"], "a much bigger crowd adds slots"
+    assert ch["create"], "a new post adds slots"
     traffic_ids = {r["id"] for r in shift_rows(first) if r["position_id"].startswith("traffic")}
     assert not (traffic_ids & set(ch["cancel"])), "closures did not move, so their shifts stay"
     assert plan_changes(second, second) == {"create": [], "update": [], "cancel": []}
