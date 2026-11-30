@@ -169,7 +169,7 @@ table.breakdown tr.total td { border-bottom: 0; border-top: 2px solid var(--navy
 .dialog.wide { width: min(860px, 96vw); }
 .dialog::backdrop { background: rgba(20,33,61,.45); }
 .dialog > header, .dialog > footer { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #fff; z-index: 1; }
-.dialog > footer { border-top: 1px solid var(--line); border-bottom: 0; bottom: 0; justify-content: flex-end; }
+.dialog > footer { border-top: 1px solid var(--line); border-bottom: 0; bottom: 0; justify-content: flex-end; gap: 8px; }
 .dialog h2 { margin: 0; font-size: 18px; color: var(--navy); }
 .dialog > .hint, .dialog > .row, .dialog > pre, .dialog > div, .dialog > form { margin-left: 18px; margin-right: 18px; }
 .plans-list { display: grid; gap: 6px; padding: 12px 0 18px; }

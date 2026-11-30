@@ -267,6 +267,18 @@ def put_settings(request: Request, body: dict):
     return {"settings": _settings(request)}
 
 
+KEEP_ON_RESET = ("agency_name", "agency_code", "timezone", "station_name", "station_lat", "station_lng",
+                 "rank_titles", "custom_dates")
+
+
+@router.delete("/settings")
+def reset_settings(request: Request):
+    """Back to the default numbers; the agency, station, rank titles and department dates stay."""
+    _, store = _state(request)
+    store.put_settings({k: v for k, v in store.get_settings().items() if k in KEEP_ON_RESET})
+    return {"settings": _settings(request)}
+
+
 @router.get("/calibration")
 def calibration(request: Request):
     """What past events say about the defaults. Suggestions only; nothing changes by itself."""

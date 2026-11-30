@@ -746,6 +746,24 @@
   }
   $("#btnSettings").addEventListener("click", openSettings);
 
+  $("#btnResetSettings").addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    if (b.dataset.confirm !== "1") {
+      b.dataset.confirm = "1"; b.textContent = "Click again: agency, station and dates stay";
+      setTimeout(() => { b.dataset.confirm = ""; b.textContent = "Restore default numbers"; }, 5000);
+      return;
+    }
+    b.dataset.confirm = ""; b.textContent = "Restore default numbers";
+    try {
+      await api("/api/settings", { method: "DELETE" });
+      $("#dlgSettings").close();
+      await loadMeta();
+      await openSettings();
+      toast("Default numbers restored. Recalculate to apply them.");
+      if (state.result) { state.stale = true; $("#staleNote").hidden = false; }
+    } catch (err) { toast(err.message, true); }
+  });
+
   $("#btnSaveSettings").addEventListener("click", async () => {
     const out = {};
     for (const el of $("#settingsForm").elements) {

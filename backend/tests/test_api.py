@@ -158,3 +158,13 @@ def test_pages_send_a_referer_to_map_tile_servers(make_client):
     # OpenStreetMap answers 403 "Access blocked" to tile requests without a Referer
     r = make_client().get("/api/health")
     assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_restore_default_numbers_keeps_agency_and_station(make_client):
+    c = make_client()
+    c.put("/api/settings", json={"agency_name": "Village of Goshen Police Department", "agency_code": "VGPD",
+                                 "station_lat": 41.4, "station_lng": -74.32, "minor_crossing_officers": 1,
+                                 "traffic_post_coverage_share": 0.5})
+    s = c.delete("/api/settings").json()["settings"]
+    assert s["agency_code"] == "VGPD" and s["station_lat"] == 41.4
+    assert s["minor_crossing_officers"] == 0 and s["traffic_post_coverage_share"] == 1.0
