@@ -6,6 +6,7 @@ from datetime import datetime
 
 import httpx
 
+from . import net
 from .config import Env
 
 
@@ -14,16 +15,21 @@ class WeatherError(RuntimeError):
 
 
 def forecast(env: Env, lat: float, lng: float, start: datetime, end: datetime) -> dict:
-    headers = {"User-Agent": f"SentorinDetail/0.1 ({env.contact_email})", "Accept": "application/geo+json"}
+    headers = {"User-Agent": net.user_agent(env.contact_email), "Accept": "application/geo+json"}
     try:
-        with httpx.Client(headers=headers, timeout=20) as c:
+        with net.client(timeout=20, headers=headers) as c:
             pts = c.get(f"https://api.weather.gov/points/{lat:.4f},{lng:.4f}")
             pts.raise_for_status()
             hourly_url = pts.json()["properties"]["forecastHourly"]
             periods = c.get(hourly_url).json()["properties"]["periods"]
             alerts = c.get("https://api.weather.gov/alerts/active", params={"point": f"{lat:.4f},{lng:.4f}"})
             alert_features = alerts.json().get("features", []) if alerts.status_code == 200 else []
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
+    except httpx.HTTPError as exc:
+        why = net.reason(exc)
+        net.log.warning("Weather request failed: %s", why)
+        raise WeatherError(f"The weather service could not be reached from the server: {why}. "
+                           "Set the weather by hand.") from exc
+    except (KeyError, ValueError) as exc:
         raise WeatherError("Forecast not available for this place (the National Weather Service covers the US).") from exc
 
     hits = []

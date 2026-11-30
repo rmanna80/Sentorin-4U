@@ -26,7 +26,7 @@ class Env:
     public_url: str | None           # https://... where the planner is opened (used in links sent to Muster)
     overpass_url: str
     nominatim_url: str
-    contact_email: str               # sent in the User-Agent, as OpenStreetMap's usage policies ask
+    contact_email: str | None        # added to the User-Agent sent to OpenStreetMap services
     osm_fixture: Path | None         # tests and offline demos: read map data from this file instead of Overpass
     solver_seconds: float
 
@@ -43,7 +43,7 @@ def get_env() -> Env:
         public_url=(os.environ.get("DETAIL_PUBLIC_URL") or "").rstrip("/") or None,
         overpass_url=os.environ.get("DETAIL_OVERPASS_URL", "https://overpass-api.de/api/interpreter"),
         nominatim_url=os.environ.get("DETAIL_NOMINATIM_URL", "https://nominatim.openstreetmap.org"),
-        contact_email=os.environ.get("DETAIL_CONTACT_EMAIL", "admin@example.com"),
+        contact_email=os.environ.get("DETAIL_CONTACT_EMAIL") or None,
         osm_fixture=Path(fixture) if fixture else None,
         solver_seconds=float(os.environ.get("DETAIL_SOLVER_SECONDS", "8")),
     )

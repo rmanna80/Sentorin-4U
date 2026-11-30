@@ -23,9 +23,50 @@
     try { data = await res.json(); } catch { /* empty body */ }
     if (!res.ok) {
       const d = data && data.detail;
-      throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : `Request failed (${res.status})`);
+      const err = new Error(typeof d === "string" ? d : d && d.message ? d.message
+        : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : `Request failed (${res.status})`);
+      err.status = res.status;
+      err.detail = d;
+      throw err;
     }
     return data;
+  }
+
+  // When the server cannot reach OpenStreetMap's services (blocked, proxy, HTTPS scanning),
+  // this browser, which already loads the map from them, asks them directly.
+  async function browserFetch(url, opts = {}) {
+    let res;
+    try { res = await fetch(url, { referrerPolicy: "strict-origin-when-cross-origin", ...opts }); }
+    catch { throw new Error("this browser could not reach it either"); }
+    if (!res.ok) throw new Error(`this browser was refused too (HTTP ${res.status})`);
+    return res.json();
+  }
+
+  async function geocode(q) {
+    try {
+      return (await api(`/api/geocode?q=${encodeURIComponent(q)}`)).results;
+    } catch (serverErr) {
+      const base = (state.meta && state.meta.nominatim_url) || "https://nominatim.openstreetmap.org";
+      try {
+        const rows = await browserFetch(`${base}/search?format=jsonv2&limit=5&q=${encodeURIComponent(q)}`);
+        return rows.map((r) => ({ label: r.display_name, lat: Number(r.lat), lng: Number(r.lon), bbox: (r.boundingbox || []).map(Number) }));
+      } catch (browserErr) { throw new Error(`${serverErr.message} ${browserErr.message[0].toUpperCase()}${browserErr.message.slice(1)}.`); }
+    }
+  }
+
+  async function loadPlaces(fc) {
+    try {
+      return await api("/api/places", { body: { features: fc, event: {} } });
+    } catch (err) {
+      const d = err.detail;
+      if (!(err.status === 502 && d && d.query)) throw err;
+      $("#placesInfo").textContent = "The server can't reach the map data service; fetching it from this browser…";
+      let data;
+      try {
+        data = await browserFetch(d.overpass_url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(d.query) });
+      } catch (browserErr) { throw new Error(`${d.message} ${browserErr.message[0].toUpperCase()}${browserErr.message.slice(1)}.`); }
+      return api("/api/places/import", { body: { bbox: d.bbox, elements: data.elements || [] } });
+    }
   }
 
   let toastTimer;
@@ -341,17 +382,25 @@
     const fc = features();
     const hasShape = fc.features.some((f) => f.properties.kind === "area" || f.properties.kind === "route");
     const info = $("#placesInfo");
-    if (!hasShape) { state.places = []; renderPlaces(); info.textContent = "Draw an area or route to look up places."; return; }
+    if (!hasShape) { state.places = []; renderPlaces(); info.textContent = "Draw an area or route to look up places."; state.placesBusy = false; return; }
     info.textContent = "Looking up places and roads…";
     try {
-      const r = await api("/api/places", { body: { features: fc, event: {} } });
+      const r = await loadPlaces(fc);
       state.places = r.venues;
-      info.textContent = `${r.venues.length} places and ${r.roads} road segments from ${r.source === "fixture" ? "the test map" : "OpenStreetMap"}. Only places near the drawing affect the plan.`;
+      const from = r.source === "fixture" ? "the test map" : String(r.source).includes("browser") ? "OpenStreetMap (fetched by this browser)" : "OpenStreetMap";
+      info.textContent = `${r.venues.length} places and ${r.roads} road segments from ${from}. Only places near the drawing affect the plan.`;
       renderPlaces();
     } catch (err) {
-      info.textContent = err.message;
+      info.textContent = err.message + " You can still calculate; mark busy places and traffic posts by hand.";
+    } finally {
+      state.placesBusy = false;
     }
   }, 700);
+
+  function refreshPlaces() {
+    state.placesBusy = true;
+    fetchPlaces();
+  }
 
   function renderPlaces() {
     placesLayer.clearLayers();
@@ -385,7 +434,7 @@
   function changed({ places }) {
     state.dirty = true;
     if (state.result) { state.stale = true; $("#staleNote").hidden = false; }
-    if (places) fetchPlaces();
+    if (places) refreshPlaces();
     saveDraft();
   }
 
@@ -405,6 +454,8 @@
     if (!ev.date || !ev.start_time || !ev.end_time) return toast("Set the date, start and end time.", true);
     const btn = $("#btnCalc");
     btn.disabled = true;
+    btn.textContent = "Looking up places…";
+    for (let i = 0; i < 150 && state.placesBusy; i++) await new Promise((r) => setTimeout(r, 200));
     btn.textContent = "Calculating…";
     try {
       state.result = await api("/api/compute", { body: { features: fc, event: ev, excluded_venues: [...state.excluded] } });
@@ -609,7 +660,7 @@
     renderResult();
     renderStatus();
     if (!p.result) { $("#approveBlock").hidden = true; }
-    fetchPlaces();
+    refreshPlaces();
     saveDraft();
   }
 
@@ -722,7 +773,7 @@
     box.hidden = false;
     box.innerHTML = '<button type="button" disabled>Searching…</button>';
     try {
-      const { results } = await api(`/api/geocode?q=${encodeURIComponent(q)}`);
+      const results = await geocode(q);
       box.innerHTML = results.length ? results.map((r, i) => `<button type="button" data-i="${i}">${esc(r.label)}</button>`).join("") : '<button type="button" disabled>No match</button>';
       $$("button[data-i]", box).forEach((b) => b.addEventListener("click", () => {
         const r = results[Number(b.dataset.i)];
@@ -763,7 +814,7 @@
       state.excluded = new Set(draft.excluded || []);
       const unsaved = JSON.stringify([features(), getEvent()]) !== savedVersion;
       if (unsaved && state.plan) { state.dirty = true; if (state.result) { state.stale = true; $("#staleNote").hidden = false; } }
-      if (drawn.getLayers().length) { map.fitBounds(drawn.getBounds(), { padding: [40, 40], maxZoom: 17 }); fetchPlaces(); }
+      if (drawn.getLayers().length) { map.fitBounds(drawn.getBounds(), { padding: [40, 40], maxZoom: 17 }); refreshPlaces(); }
     }
   })();
 }

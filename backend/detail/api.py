@@ -128,7 +128,7 @@ def meta(request: Request):
             "agency_code": s["agency_code"], "timezone": s["timezone"], "event_types": EVENT_TYPES,
             "muster": {"pull_enabled": bool(env.muster_api_key),
                        "webhook_enabled": bool(env.muster_webhook_url and env.muster_webhook_secret)},
-            "map_data": "fixture" if env.osm_fixture else "openstreetmap"}
+            "map_data": "fixture" if env.osm_fixture else "openstreetmap", "nominatim_url": env.nominatim_url}
 
 
 @router.get("/geocode")
@@ -140,17 +140,45 @@ def geocode(request: Request, q: str = Query(min_length=2, max_length=200)):
         raise HTTPException(502, str(exc))
 
 
-@router.post("/places")
-def places(request: Request, body: ComputeIn):
-    """Places near the drawing, before calculating, so the planner can switch any off."""
-    settings = _settings(request)
-    ctx, err = _context(request, body.features, settings)
-    if err:
-        raise HTTPException(502, err)
+def _places_out(ctx: dict) -> dict:
     from .venues import CATEGORY_LABELS
     return {"source": ctx.get("source"), "roads": len(ctx["roads"]),
             "venues": [{**{k: v[k] for k in ("id", "name", "category", "lat", "lng")},
                         "label": CATEGORY_LABELS[v["category"]]} for v in ctx["venues"]]}
+
+
+@router.post("/places")
+def places(request: Request, body: ComputeIn):
+    """Places near the drawing, before calculating, so the planner can switch any off.
+
+    If the server cannot reach the map data service, the answer (502) carries the query and
+    box so the browser can fetch the data itself and hand it back to /api/places/import.
+    """
+    env, store = _state(request)
+    b = _bbox(body.features, _settings(request)["venue_buffer_m"] + 150)
+    try:
+        return _places_out(osm.fetch_context(env, store, b))
+    except osm.MapDataError as exc:
+        raise HTTPException(502, {"message": str(exc), "query": exc.query, "bbox": list(exc.bbox or b),
+                                  "overpass_url": env.overpass_url})
+
+
+class ImportIn(BaseModel):
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    elements: list = Field(max_length=osm.MAX_IMPORT_ELEMENTS)
+
+
+@router.post("/places/import")
+def import_places(request: Request, body: ImportIn):
+    """Map data the browser fetched from Overpass, cached so calculations use it."""
+    _, store = _state(request)
+    s, w, n, e = body.bbox
+    if not (-90 <= s < n <= 90 and -180 <= w < e <= 180) or (n - s) > 0.2 or (e - w) > 0.3:
+        raise HTTPException(400, "Map box is not usable.")
+    try:
+        return _places_out(osm.import_elements(store, (s, w, n, e), body.elements))
+    except osm.MapDataError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @router.get("/weather")

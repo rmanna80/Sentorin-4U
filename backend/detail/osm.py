@@ -14,6 +14,7 @@ import time
 
 import httpx
 
+from . import net
 from .config import Env
 from .db import Store
 from .venues import categorize
@@ -43,11 +44,32 @@ _nominatim_last = 0.0
 
 
 class MapDataError(RuntimeError):
-    pass
+    """A map-data request failed. `query` and `bbox` let the browser fetch the same data itself."""
+
+    def __init__(self, message: str, query: str | None = None, bbox: tuple | None = None):
+        super().__init__(message)
+        self.query, self.bbox = query, bbox
 
 
 def _headers(env: Env) -> dict:
-    return {"User-Agent": f"SentorinDetail/0.1 (police event staffing planner; {env.contact_email})"}
+    return {"User-Agent": net.user_agent(env.contact_email)}
+
+
+def overpass_query(b: tuple[float, float, float, float]) -> str:
+    return QUERY.replace("{b}", f"{b[0]:.5f},{b[1]:.5f},{b[2]:.5f},{b[3]:.5f}")
+
+
+MAX_IMPORT_ELEMENTS = 60_000
+
+
+def import_elements(store: Store, b: tuple[float, float, float, float], elements: list) -> dict:
+    """Cache map data the browser fetched from Overpass, under the same key the server would use."""
+    if not isinstance(elements, list) or len(elements) > MAX_IMPORT_ELEMENTS:
+        raise MapDataError("Map data from the browser was not usable.")
+    data = parse([e for e in elements if isinstance(e, dict) and "id" in e and "type" in e])
+    store.cache_put(bbox_key(b), data)
+    data["source"] = "openstreetmap (via browser)"
+    return data
 
 
 def bbox_key(b: tuple[float, float, float, float]) -> str:
@@ -99,14 +121,17 @@ def fetch_context(env: Env, store: Store, b: tuple[float, float, float, float]) 
     if cached is not None:
         cached["source"] = "cache"
         return cached
-    q = QUERY.replace("{b}", f"{b[0]:.5f},{b[1]:.5f},{b[2]:.5f},{b[3]:.5f}")
+    q = overpass_query(b)
     try:
-        r = httpx.post(env.overpass_url, data={"data": q}, headers=_headers(env), timeout=60)
-        r.raise_for_status()
-        data = parse(r.json().get("elements", []))
+        with net.client(timeout=60) as c:
+            r = c.post(env.overpass_url, data={"data": q}, headers=_headers(env))
+            r.raise_for_status()
+            data = parse(r.json().get("elements", []))
     except (httpx.HTTPError, ValueError) as exc:
-        raise MapDataError(f"Map data service did not answer ({exc.__class__.__name__}). "
-                           "Try again in a minute, or mark places and traffic posts by hand.") from exc
+        why = net.reason(exc)
+        net.log.warning("Overpass request failed: %s", why)
+        raise MapDataError(f"The map data service could not be reached from the server: {why}.",
+                           query=q, bbox=b) from exc
     store.cache_put(key, data)
     data["source"] = "openstreetmap"
     return data
@@ -126,12 +151,15 @@ def geocode(env: Env, store: Store, q: str) -> list[dict]:
         if wait > 0:
             time.sleep(wait)
         try:
-            r = httpx.get(f"{env.nominatim_url}/search", params={"q": q, "format": "jsonv2", "limit": 5},
-                          headers=_headers(env), timeout=20)
-            r.raise_for_status()
-            rows = r.json()
+            with net.client(timeout=20) as c:
+                r = c.get(f"{env.nominatim_url}/search", params={"q": q, "format": "jsonv2", "limit": 5},
+                          headers=_headers(env))
+                r.raise_for_status()
+                rows = r.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise MapDataError("Address search did not answer. Try again, or pan the map by hand.") from exc
+            why = net.reason(exc)
+            net.log.warning("Nominatim request failed: %s", why)
+            raise MapDataError(f"Address search could not be reached from the server: {why}.") from exc
         finally:
             _nominatim_last = time.monotonic()
     results = [{"label": row.get("display_name", ""), "lat": float(row["lat"]), "lng": float(row["lon"]),
