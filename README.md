@@ -1,0 +1,159 @@
+# Sentorin Detail
+
+**Event staffing planner for police departments.** Draw the area or parade route on a
+map, describe the event, and Detail works out the fewest officers needed to cover it:
+which intersections to close, where the foot posts go, which bars and busy places need
+their own officer, and how holidays, alcohol, night hours, weather and past incidents
+change the number. A commander approves the plan, and **Sentorin Muster** picks it up
+as open shifts to fill from the overtime list.
+
+Detail is a separate app from Muster. They connect through a small API (see
+[Connecting Muster](docs/MUSTER_INTEGRATION.md)); neither writes into the other's database.
+
+> All demo and test data is synthetic. A pilot stays on synthetic data until the
+> security, legal, procurement and hosting reviews are complete. This is not a CJIS
+> compliance claim.
+
+## What a plan gives you
+
+- **One headcount with its reasons**: every line of the breakdown says why it is there
+  ("7 intersections: 1 on a major road × 2, 6 side streets × 1").
+- **Posts on the map**: closures, staging and dispersal, busy-place posts and foot posts,
+  each with its report and release time.
+- **The fewest foot posts** that keep the area within reach of an officer, found by an
+  exact optimiser where it can finish in time ("proven fewest").
+- **Places around the event** from OpenStreetMap (bars, venues, attractions, transit,
+  schools, parks), weighted by the hours of the event, plus hotspots you mark yourself.
+- **Factors** for event type, alcohol, holidays and high-activity days (July 4th, New
+  Year's Eve, St. Patrick's Day, Thanksgiving Eve…), night, weekend, incidents, threat
+  level, VIPs and the National Weather Service forecast.
+- **A range** (what happens if the crowd is smaller or bigger), counts before, during and
+  after the event, and shift splits for long details.
+- **Approve → Muster**: a versioned staffing request with one slot per officer; Muster
+  reports back how many it filled and the overtime hours.
+- **After-action records** that, over time, show whether the department's numbers run
+  high or low.
+
+How the number is worked out, with every default and where it came from:
+[docs/HOW_THE_NUMBER_IS_CALCULATED.md](docs/HOW_THE_NUMBER_IS_CALCULATED.md).
+
+## Run it on your computer (Windows / PowerShell)
+
+Needs Python 3.11 or newer.
+
+```powershell
+git clone https://github.com/rmanna80/Sentorin-4U.git
+cd Sentorin-4U
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cd backend
+uvicorn detail.main:app --reload --port 8000
+```
+
+Open <http://127.0.0.1:8000>. Plans are saved in `data\detail.db` (created on first run).
+
+### Your first plan
+
+1. Type the town in **Find a town or address** on the map.
+2. **Parade route**: click along the route from start to finish, then click the last
+   point again. Or **Event area**: outline the area and click the first point to close it.
+3. Fill in **When and what**: date, times, expected crowd, alcohol, and so on.
+   **Get forecast** fills the weather from the National Weather Service (US, about 7 days ahead).
+4. Check **Places nearby** and untick anything that does not apply.
+5. **Calculate staffing**. Click any post in the list to find it on the map; tick
+   **Show each post's reach** to see the coverage circles.
+6. **Save**, then **Approve and send** to hand the plan to Muster.
+
+Set the department's own numbers under **Settings** (attendees per officer, foot-post
+reach, closure staffing, supervisor ratio, rank titles, department dates). The defaults
+are starting points, not standards.
+
+## Connect Muster
+
+Full guide: [docs/MUSTER_INTEGRATION.md](docs/MUSTER_INTEGRATION.md). In short: set
+`DETAIL_MUSTER_API_KEY` on Detail; Muster pulls approved plans from
+`/api/v1/muster/staffing-requests` with that key and reports fills back. Optionally set a
+webhook URL and secret so approvals are pushed immediately (HMAC-signed).
+[`integrations/muster/detail_connector.py`](integrations/muster/detail_connector.py) is
+reference code for Muster's side.
+
+### Demo the connection with a pretend Muster
+
+Two PowerShell windows, both in the repository folder with the virtual environment active:
+
+```powershell
+# window 1: Detail, set up to push to the pretend Muster
+$env:DETAIL_MUSTER_API_KEY="dev-key"
+$env:DETAIL_MUSTER_WEBHOOK_URL="http://127.0.0.1:8090/webhook"
+$env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
+cd backend; uvicorn detail.main:app --port 8000
+```
+
+```powershell
+# window 2: the pretend Muster
+$env:DETAIL_URL="http://127.0.0.1:8000"; $env:DETAIL_MUSTER_API_KEY="dev-key"; $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
+python tools\mock_muster.py
+```
+
+Approve a plan: window 2 lists the open shifts Muster would create. Reopen the plan a
+couple of seconds later and the approve panel shows "N of M slots filled".
+
+## Settings (environment variables)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DETAIL_DB_PATH` | `data/detail.db` | SQLite file for plans and settings |
+| `DETAIL_UI_PASSWORD` | (none) | Password for the planner screens. **Set it on any server others can reach.** |
+| `DETAIL_PUBLIC_URL` | (none) | Detail's address, used in links sent to Muster |
+| `DETAIL_MUSTER_API_KEY` | (none) | Turns on the Muster API (Bearer token) |
+| `DETAIL_MUSTER_WEBHOOK_URL` / `_SECRET` | (none) | Push approvals to Muster |
+| `DETAIL_CONTACT_EMAIL` | `admin@example.com` | Sent to OpenStreetMap services, as their usage policies ask |
+| `DETAIL_OVERPASS_URL` | public Overpass | Map data server for places and roads |
+| `DETAIL_NOMINATIM_URL` | public Nominatim | Address search |
+| `DETAIL_SOLVER_SECONDS` | `8` | Time allowed for the exact fewest-posts solver |
+| `DETAIL_OSM_FIXTURE` | (none) | Read map data from a file instead (tests, offline demos) |
+
+The public OpenStreetMap servers (map tiles, Overpass, Nominatim) are free with
+fair-use limits; that is fine for a pilot. For production, point these at a paid
+provider or a self-hosted copy. Map data is cached in the database for 3 days.
+
+## Deploy on Render
+
+`render.yaml` describes one web service with a 1 GB disk for the database. In Render:
+**New → Blueprint**, pick this repository, then fill in the values marked `sync: false`.
+**Always set `DETAIL_UI_PASSWORD`**: a plan shows where officers will stand.
+
+## Tests
+
+```powershell
+pip install -r requirements-dev.txt
+cd backend; python -m pytest                   # engine, API, Muster contract (synthetic town)
+python -m playwright install chromium
+python tests\e2e_smoke.py                      # browser: draw, calculate, approve, pretend-Muster fills
+```
+
+The synthetic town (`backend/tests/fixtures/make_town.py`) is a made-up street grid with
+a major road, three bars together, a museum, a school and a hospital.
+
+## Layout
+
+```
+backend/detail/       server: engine.py (the calculation), api.py (planner), integration.py (Muster API),
+                      muster.py (staffing request + webhooks), osm.py, weather.py, calendar_factors.py, venues.py
+backend/tests/        unit, API and contract tests; e2e_smoke.py; fixtures/
+frontend/             the planner screens (plain JavaScript, Leaflet + Geoman, no build step)
+contracts/            staffing request JSON schema and an example
+integrations/muster/  reference connector for Muster's side
+tools/mock_muster.py  pretend Muster for demos
+docs/                 how the number is calculated; connecting Muster
+```
+
+## Next steps
+
+- User accounts and roles (planner, approving commander), sign-in shared with Muster
+- Postgres instead of SQLite when more than one department uses it
+- Describe the event in plain English and have the form filled in
+- Learn the factors from after-action records and call history at past events
+- Multi-day events, saved templates ("same as last year's parade"), PDF ops plan export
+- Offline map tiles for command posts with poor signal

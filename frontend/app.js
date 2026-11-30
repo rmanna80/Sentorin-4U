@@ -1,0 +1,768 @@
+/* Sentorin Detail — planner screens. Plain JavaScript, no build step. */
+"use strict";
+{
+  // ------------------------------------------------------------------ helpers
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const fmt = (n) => Number(n || 0).toLocaleString();
+  const store = {
+    get(k, d = null) { try { const v = localStorage.getItem("detail." + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("detail." + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+    del(k) { try { localStorage.removeItem("detail." + k); } catch { /* ignore */ } },
+  };
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      method: opts.method || (opts.body ? "POST" : "GET"),
+      headers: opts.body ? { "Content-Type": "application/json" } : {},
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    let data = null;
+    try { data = await res.json(); } catch { /* empty body */ }
+    if (!res.ok) {
+      const d = data && data.detail;
+      throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  let toastTimer;
+  function toast(msg, error = false) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.className = "toast" + (error ? " error" : "");
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), error ? 7000 : 3500);
+  }
+
+  function debounce(fn, ms) {
+    let t;
+    return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  }
+
+  function timeOf(iso) {
+    const d = new Date(iso);
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  // ------------------------------------------------------------------ state
+  const state = {
+    planId: null, status: "draft", revision: 0, tool: null, places: [], excluded: new Set(),
+    result: null, stale: false, meta: null, plan: null, dirty: false,
+  };
+
+  const TYPE_STYLE = {
+    traffic: { color: "#e39b00", label: "Traffic", shape: "square" },
+    barricade: { color: "#7b8492", label: "Barricade", shape: "square" },
+    staging: { color: "#6b3fa0", label: "Staging", shape: "" },
+    dispersal: { color: "#6b3fa0", label: "Dispersal", shape: "" },
+    hotspot: { color: "#c8371e", label: "Busy spot", shape: "diamond" },
+    foot: { color: "#1f5fbf", label: "Foot post", shape: "" },
+    entry: { color: "#14213d", label: "Entry", shape: "square" },
+    fixed: { color: "#14213d", label: "Fixed", shape: "" },
+    command_post: { color: "#1f7a4d", label: "Command", shape: "square" },
+  };
+  const PLACE_COLOR = {
+    bar: "#c8371e", alcohol_shop: "#e0703a", venue: "#6b3fa0", attraction: "#1f7a4d", transit: "#1f5fbf",
+    park: "#4c9a2a", school: "#e39b00", market: "#b07d12", worship: "#7b8492", food: "#d98c8c",
+    hotel: "#8a94a6", hospital: "#d62b3a", emergency: "#14213d", hotspot: "#c8371e",
+  };
+  const STYLE = {
+    area: { color: "#1f5fbf", weight: 2, fillColor: "#1f5fbf", fillOpacity: 0.12 },
+    route: { color: "#14213d", weight: 7, opacity: 0.85, lineCap: "round" },
+  };
+
+  // ------------------------------------------------------------------ map
+  const saved = store.get("view");
+  const map = L.map("map", { zoomControl: true }).setView(saved ? saved.center : [39.5, -98.35], saved ? saved.zoom : 4);
+  const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
+  const light = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+    maxZoom: 20, subdomains: "abcd",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  });
+  L.control.layers({ Streets: streets, Light: light }, null, { position: "bottomleft" }).addTo(map);
+  L.control.scale({ position: "bottomleft", imperial: true }).addTo(map);
+  map.on("moveend", () => store.set("view", { center: map.getCenter(), zoom: map.getZoom() }));
+
+  window.detailMap = map; // used by the browser smoke test
+  const drawn = L.featureGroup().addTo(map);
+  const placesLayer = L.layerGroup().addTo(map);
+  const resultLayer = L.layerGroup().addTo(map);
+  const reachLayer = L.layerGroup();
+  map.pm.setGlobalOptions({ layerGroup: drawn, snappable: true, snapDistance: 12 });
+  map.pm.setLang("en");
+
+  function pinIcon(type, text, { planner = false, size = 26 } = {}) {
+    const st = TYPE_STYLE[type] || TYPE_STYLE.fixed;
+    return L.divIcon({
+      className: "",
+      html: `<div class="pin ${st.shape} ${planner ? "planner" : ""}" style="width:${size}px;height:${size}px;background:${st.color}"><span>${esc(text)}</span></div>`,
+      iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2],
+    });
+  }
+  function drawnIcon(props) {
+    if (props.kind === "hotspot") return pinIcon("hotspot", "!", { planner: true, size: 24 });
+    return pinIcon(props.post_type || "fixed", props.officers ?? 1, { planner: true, size: 28 });
+  }
+
+  // ------------------------------------------------------------------ tools
+  const HINTS = {
+    area: "Click to outline the area. Click the first point to finish.",
+    route: "Click along the parade route from start to finish, then click the last point again to finish.",
+    post: "Click where you need a post.",
+    hotspot: "Click a spot that gets busy or has trouble.",
+    edit: "Drag corners and markers to adjust. Click Edit shapes again when done.",
+    remove: "Click a shape or marker to remove it. Click Remove again when done.",
+  };
+
+  function stopTools() {
+    map.pm.disableDraw();
+    if (map.pm.globalEditModeEnabled()) map.pm.disableGlobalEditMode();
+    if (map.pm.globalRemovalModeEnabled()) map.pm.disableGlobalRemovalMode();
+  }
+
+  function setTool(tool) {
+    const same = state.tool === tool;
+    stopTools();
+    state.tool = same ? null : tool;
+    if (state.tool === "area") map.pm.enableDraw("Polygon", { pathOptions: STYLE.area, templineStyle: { color: "#1f5fbf" }, hintlineStyle: { color: "#1f5fbf", dashArray: "5,5" } });
+    if (state.tool === "route") map.pm.enableDraw("Line", { pathOptions: STYLE.route, templineStyle: { color: "#14213d", weight: 5 }, hintlineStyle: { color: "#14213d", dashArray: "5,5" } });
+    if (state.tool === "post") map.pm.enableDraw("Marker", { markerStyle: { icon: drawnIcon({ kind: "post", post_type: "fixed", officers: 1 }) }, continueDrawing: false });
+    if (state.tool === "hotspot") map.pm.enableDraw("Marker", { markerStyle: { icon: drawnIcon({ kind: "hotspot" }) }, continueDrawing: false });
+    if (state.tool === "edit") map.pm.enableGlobalEditMode();
+    if (state.tool === "remove") map.pm.enableGlobalRemovalMode();
+    updateToolUI();
+  }
+
+  function updateToolUI() {
+    $$(".tool").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.tool));
+    const hint = $("#toolHint");
+    hint.hidden = !state.tool;
+    hint.textContent = state.tool ? HINTS[state.tool] + " (Esc to stop)" : "";
+  }
+
+  $$(".tool").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.tool) { stopTools(); state.tool = null; updateToolUI(); }
+  });
+
+  const DEFAULTS = {
+    area: () => ({ name: "Event area", close_roads: false }),
+    route: () => ({ name: "Parade route", spectator_depth_m: null }),
+    post: () => ({ name: "", post_type: "fixed", officers: 1 }),
+    hotspot: () => ({ name: "Hotspot", weight: 3, note: "" }),
+  };
+
+  function wireLayer(layer) {
+    layer.on("pm:edit pm:dragend", () => changed({ places: true }));
+    layer.on("click", () => { if (!state.tool) focusFeature(layer); });
+  }
+
+  map.on("pm:create", (e) => {
+    const kind = e.shape === "Line" ? "route" : e.shape === "Marker" ? (state.tool === "hotspot" ? "hotspot" : "post") : "area";
+    e.layer.feature = { type: "Feature", properties: { kind, id: uid(), ...DEFAULTS[kind]() } };
+    if (e.layer.setIcon) e.layer.setIcon(drawnIcon(e.layer.feature.properties));
+    wireLayer(e.layer);
+    state.tool = null;
+    stopTools();
+    updateToolUI();
+    renderFeatures();
+    changed({ places: kind === "area" || kind === "route" });
+  });
+  map.on("pm:remove", (e) => {
+    drawn.removeLayer(e.layer);
+    renderFeatures();
+    changed({ places: true });
+  });
+
+  function features() {
+    return {
+      type: "FeatureCollection",
+      features: drawn.getLayers().filter((l) => l.feature).map((l) => {
+        const g = l.toGeoJSON(6);
+        g.properties = { ...l.feature.properties };
+        return g;
+      }),
+    };
+  }
+
+  function loadFeatures(fc) {
+    drawn.clearLayers();
+    L.geoJSON(fc, {
+      pointToLayer: (f, latlng) => L.marker(latlng, { icon: drawnIcon(f.properties) }),
+      style: (f) => (f.properties.kind === "route" ? STYLE.route : STYLE.area),
+      onEachFeature: (f, layer) => { drawn.addLayer(layer); wireLayer(layer); },
+    });
+    renderFeatures();
+  }
+
+  // ------------------------------------------------------------------ feature list
+  const KIND_LABEL = { area: "Area", route: "Route", post: "Post", hotspot: "Hotspot" };
+
+  function renderFeatures() {
+    const list = $("#featureList");
+    const layers = drawn.getLayers().filter((l) => l.feature);
+    if (!layers.length) {
+      list.innerHTML = '<p class="muted">Nothing drawn yet. Find the town with the search box on the map, then pick a tool.</p>';
+      return;
+    }
+    list.innerHTML = layers.map((l) => {
+      const p = l.feature.properties;
+      let extra = "";
+      if (p.kind === "area") {
+        extra = `<label><input type="checkbox" data-prop="close_roads" ${p.close_roads ? "checked" : ""}> Close roads into this area</label>`;
+      } else if (p.kind === "route") {
+        const len = routeLength(l);
+        extra = `<span class="muted">${fmt(Math.round(len))} m</span>
+          <label>Crowd depth each side <input type="number" min="1" max="40" step="1" data-prop="spectator_depth_m" value="${esc(p.spectator_depth_m ?? "")}" placeholder="${esc(state.meta?.spectator_depth ?? 5)}"> m</label>`;
+      } else if (p.kind === "post") {
+        extra = `<label>Type <select data-prop="post_type">${["fixed", "traffic", "entry", "command_post"].map((t) => `<option value="${t}" ${p.post_type === t ? "selected" : ""}>${TYPE_STYLE[t].label}</option>`).join("")}</select></label>
+          <label>Officers <input type="number" min="0" max="50" data-prop="officers" value="${esc(p.officers)}"></label>`;
+      } else if (p.kind === "hotspot") {
+        extra = `<label>How busy <select data-prop="weight">${[1, 2, 3, 4, 5].map((w) => `<option value="${w}" ${Number(p.weight) === w ? "selected" : ""}>${w}${w === 1 ? " (a little)" : w === 5 ? " (very)" : ""}</option>`).join("")}</select></label>`;
+      }
+      return `<div class="feature" data-id="${esc(p.id)}">
+        <div class="feature-head"><span class="kind">${KIND_LABEL[p.kind]}</span>
+          <input data-prop="name" value="${esc(p.name)}" maxlength="80" aria-label="Name" placeholder="Name">
+          <button class="ghost" data-act="zoom" title="Zoom to">Show</button>
+          <button class="danger" data-act="delete" title="Remove">✕</button></div>
+        <div class="feature-row">${extra}</div></div>`;
+    }).join("");
+  }
+
+  function routeLength(layer) {
+    const pts = layer.getLatLngs();
+    let d = 0;
+    for (let i = 1; i < pts.length; i++) d += map.distance(pts[i - 1], pts[i]);
+    return d;
+  }
+
+  function layerById(id) { return drawn.getLayers().find((l) => l.feature && l.feature.properties.id === id); }
+
+  function focusFeature(layer) {
+    const el = $(`.feature[data-id="${CSS.escape(layer.feature.properties.id)}"]`);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.querySelector("input")?.focus(); }
+  }
+
+  $("#featureList").addEventListener("input", (e) => {
+    const card = e.target.closest(".feature");
+    const prop = e.target.dataset.prop;
+    if (!card || !prop) return;
+    const layer = layerById(card.dataset.id);
+    if (!layer) return;
+    const p = layer.feature.properties;
+    let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+    if (["officers", "weight", "spectator_depth_m"].includes(prop)) v = v === "" ? null : Number(v);
+    p[prop] = v;
+    if (layer.setIcon && (prop === "officers" || prop === "post_type")) layer.setIcon(drawnIcon(p));
+    changed({ places: false });
+  });
+  $("#featureList").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    const layer = layerById(btn.closest(".feature").dataset.id);
+    if (!layer) return;
+    if (btn.dataset.act === "zoom") {
+      if (layer.getBounds) map.fitBounds(layer.getBounds(), { padding: [40, 40], maxZoom: 18 });
+      else map.setView(layer.getLatLng(), Math.max(map.getZoom(), 17));
+    } else {
+      drawn.removeLayer(layer);
+      renderFeatures();
+      changed({ places: true });
+    }
+  });
+
+  // ------------------------------------------------------------------ event form
+  const form = $("#eventForm");
+
+  function getEvent() {
+    const f = new FormData(form);
+    const n = f.get("expected_attendance");
+    return {
+      name: f.get("name").trim(), event_type: f.get("event_type"), date: f.get("date"),
+      start_time: f.get("start_time"), end_time: f.get("end_time"),
+      expected_attendance: n === "" ? null : Number(n), crowd_density: f.get("crowd_density"),
+      alcohol: f.get("alcohol") === "on", vip: f.get("vip") === "on",
+      incident_history: f.get("incident_history"), threat_level: f.get("threat_level"),
+      weather: f.get("weather"), notes: f.get("notes"),
+    };
+  }
+
+  function setEvent(ev) {
+    for (const el of form.elements) {
+      if (!el.name || !(el.name in ev)) continue;
+      if (el.type === "checkbox") el.checked = !!ev[el.name];
+      else el.value = ev[el.name] ?? "";
+    }
+    dayInfo();
+  }
+
+  form.addEventListener("input", (e) => {
+    if (e.target.name === "date") dayInfo();
+    if (e.target.name === "name" && !$("#planName").value) $("#planName").placeholder = e.target.value || "Untitled plan";
+    changed({ places: false });
+  });
+
+  const dayInfo = debounce(async () => {
+    const d = form.elements.date.value;
+    const el = $("#dayInfo");
+    if (!d) { el.textContent = ""; return; }
+    try {
+      const r = await api(`/api/day?date=${encodeURIComponent(d)}`);
+      const busy = r.high_activity || r.federal_holiday;
+      el.innerHTML = esc(r.weekday) + (busy ? ` · <b>${esc(busy)}</b>${r.high_activity ? " — a high-activity day" : " — federal holiday"}` : "");
+    } catch { el.textContent = ""; }
+  }, 250);
+
+  $("#btnForecast").addEventListener("click", async () => {
+    const ev = getEvent();
+    const fc = features();
+    const info = $("#forecastInfo");
+    if (!fc.features.length) return toast("Draw the area or route first, so the forecast is for the right place.", true);
+    if (!ev.date) return toast("Set the date first.", true);
+    const c = drawn.getBounds().getCenter();
+    info.textContent = "Checking the National Weather Service…";
+    try {
+      const w = await api(`/api/weather?lat=${c.lat}&lng=${c.lng}&date=${ev.date}&start_time=${ev.start_time}&end_time=${ev.end_time}`);
+      form.elements.weather.value = w.category;
+      info.textContent = `${w.summary} · ${w.min_temp_f}–${w.max_temp_f}°F · ${w.precip_chance}% rain` + (w.alerts.length ? ` · ALERT: ${w.alerts.join(", ")}` : "");
+      changed({ places: false });
+    } catch (err) { info.textContent = err.message; }
+  });
+
+  // ------------------------------------------------------------------ places
+  const fetchPlaces = debounce(async () => {
+    const fc = features();
+    const hasShape = fc.features.some((f) => f.properties.kind === "area" || f.properties.kind === "route");
+    const info = $("#placesInfo");
+    if (!hasShape) { state.places = []; renderPlaces(); info.textContent = "Draw an area or route to look up places."; return; }
+    info.textContent = "Looking up places and roads…";
+    try {
+      const r = await api("/api/places", { body: { features: fc, event: {} } });
+      state.places = r.venues;
+      info.textContent = `${r.venues.length} places and ${r.roads} road segments from ${r.source === "fixture" ? "the test map" : "OpenStreetMap"}. Only places near the drawing affect the plan.`;
+      renderPlaces();
+    } catch (err) {
+      info.textContent = err.message;
+    }
+  }, 700);
+
+  function renderPlaces() {
+    placesLayer.clearLayers();
+    const groups = {};
+    for (const p of state.places) (groups[p.label] = groups[p.label] || []).push(p);
+    $("#placesList").innerHTML = Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([label, items]) => {
+      const color = PLACE_COLOR[items[0].category] || "#888";
+      return `<details class="place-group" ${["bar", "venue", "transit"].includes(items[0].category) ? "open" : ""}>
+        <summary><span class="dot" style="background:${color}"></span>${esc(label)} <span class="muted">(${items.length})</span></summary>
+        <ul>${items.map((p) => `<li><label><input type="checkbox" data-place="${esc(p.id)}" ${state.excluded.has(p.id) ? "" : "checked"}>${esc(p.name || "(no name)")}</label></li>`).join("")}</ul>
+      </details>`;
+    }).join("");
+    for (const p of state.places) {
+      const off = state.excluded.has(p.id);
+      L.marker([p.lat, p.lng], {
+        pmIgnore: true, interactive: true,
+        icon: L.divIcon({ className: "", html: `<div class="pdot ${off ? "off" : ""}" style="background:${PLACE_COLOR[p.category] || "#888"}"></div>`, iconSize: [10, 10], iconAnchor: [5, 5] }),
+      }).bindTooltip(`${esc(p.name || "(no name)")} — ${esc(p.label)}${off ? " (switched off)" : ""}`).addTo(placesLayer);
+    }
+  }
+
+  $("#placesList").addEventListener("change", (e) => {
+    const id = e.target.dataset.place;
+    if (!id) return;
+    if (e.target.checked) state.excluded.delete(id); else state.excluded.add(id);
+    renderPlaces();
+    changed({ places: false });
+  });
+
+  // ------------------------------------------------------------------ change tracking
+  function changed({ places }) {
+    state.dirty = true;
+    if (state.result) { state.stale = true; $("#staleNote").hidden = false; }
+    if (places) fetchPlaces();
+    saveDraft();
+  }
+
+  const saveDraft = debounce(() => {
+    store.set("draft", { planId: state.planId, name: $("#planName").value, features: features(), event: getEvent(), excluded: [...state.excluded] });
+  }, 400);
+
+  $("#planName").addEventListener("input", () => { state.dirty = true; saveDraft(); });
+
+  // ------------------------------------------------------------------ calculate
+  $("#btnCalc").addEventListener("click", calculate);
+
+  async function calculate() {
+    const fc = features();
+    if (!fc.features.some((f) => ["area", "route"].includes(f.properties.kind))) return toast("Draw an event area or a parade route first.", true);
+    const ev = getEvent();
+    if (!ev.date || !ev.start_time || !ev.end_time) return toast("Set the date, start and end time.", true);
+    const btn = $("#btnCalc");
+    btn.disabled = true;
+    btn.textContent = "Calculating…";
+    try {
+      state.result = await api("/api/compute", { body: { features: fc, event: ev, excluded_venues: [...state.excluded] } });
+      state.stale = false;
+      $("#staleNote").hidden = true;
+      renderResult();
+      $("#resultBlock").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Calculate staffing";
+    }
+  }
+
+  function renderResult() {
+    const r = state.result;
+    $("#resultBlock").hidden = !r;
+    $("#approveBlock").hidden = !r;
+    resultLayer.clearLayers();
+    reachLayer.clearLayers();
+    if (!r) { $("#mapCard").hidden = true; return; }
+    const s = r.summary;
+    const range = r.range && (r.range.low !== r.range.high)
+      ? `${r.range.low}–${r.range.high} for crowds of ${fmt(r.range.attendance_low)}–${fmt(r.range.attendance_high)}`
+      : r.range ? `Holds from ${fmt(r.range.attendance_low)} to ${fmt(r.range.attendance_high)} people` : "";
+    const rows = r.breakdown.map((b) => `<tr><td>${esc(b.label)}<span class="detail">${esc(b.detail)}</span></td><td class="n">${b.count}</td></tr>`).join("");
+    const base = state.meta ? state.meta.attendees_per_officer : null;
+    const c = r.crowd;
+    $("#result").innerHTML = `
+      <div class="headline"><div class="big">${s.on_duty}</div>
+        <div class="what">people on duty at the busiest time</div>
+        <div class="range">${esc(range)}${s.shifts > 1 ? ` · ${s.people_needed} people across ${s.shifts} shifts` : ""}</div></div>
+      <p class="driver">${esc(r.explanation[0])}</p>
+      <table class="breakdown"><tbody>${rows}<tr class="total"><td>Total on duty</td><td class="n">${s.on_duty}</td></tr></tbody></table>
+      <div class="sub">Crowd</div>
+      <p class="facts">${fmt(c.attendance)} expected (${c.source}) · ${esc(c.density_level)} crowd · ${c.people_per_m2} people/m² of ${fmt(c.standing_area_m2)} m² standing room${c.route_length_m ? ` · ${fmt(c.route_length_m)} m of route` : ""}.
+        Foot-post reach ${r.coverage.radius_m} m; ${Math.round(r.coverage.covered_share * 100)}% of the area within reach${r.coverage.method === "milp" && r.coverage.optimal ? " (proven fewest posts)" : ""}.</p>
+      <div class="sub">Factors on the crowd ratio${base ? ` (base: 1 officer per ${fmt(base)})` : ""}</div>
+      <ul class="factors">${r.factors.length ? r.factors.map((f) => `<li><span class="x">× ${f.value.toFixed(2)}</span><span>${esc(f.label)}</span></li>`).join("") + `<li><span class="x">= ${r.combined_factor.toFixed(2)}</span><span>combined${r.factor_capped ? " (capped)" : ""}</span></li>` : '<li class="muted">None: an ordinary day and event.</li>'}</ul>
+      ${r.explanation.length > 1 ? `<p class="facts" style="margin-top:8px">${esc(r.explanation.slice(1).join(" "))}</p>` : ""}
+      <div class="sub">Through the day</div>
+      <div class="phases">${r.phases.map((p) => `<div class="phase"><b>${p.with_supervision}</b>${esc(p.name)}<br><span class="muted">${timeOf(p.start)}–${timeOf(p.end)}</span></div>`).join("")}</div>
+      ${r.warnings.length ? `<div class="sub">Check</div><ul class="warnings">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      <div class="sub">Posts (${r.posts.length}) — click one to find it</div>
+      <ul class="posts">${r.posts.map((p, i) => {
+        const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
+        return `<li data-post="${i}"><span class="tag" style="background:${st.color}">${st.label}</span><span>${esc(p.name)}<br><span class="muted">${timeOf(p.report)}–${timeOf(p.release)}</span></span><span class="n">${p.officers}</span></li>`;
+      }).join("")}</ul>
+      <div class="row" style="margin-top:12px"><button class="ghost small" id="btnPrint">Print the plan</button></div>`;
+    $("#btnPrint").addEventListener("click", () => window.print());
+
+    const markers = [];
+    r.posts.forEach((p) => {
+      const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
+      const label = p.type === "barricade" ? "B" : p.officers;
+      const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner" }), pmIgnore: true, zIndexOffset: 500 })
+        .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`);
+      m.addTo(resultLayer);
+      markers.push(m);
+      if (p.radius_m > 0) L.circle([p.lat, p.lng], { radius: p.radius_m, color: st.color, weight: 1, dashArray: "4,4", fillOpacity: 0.05, pmIgnore: true, interactive: false }).addTo(reachLayer);
+    });
+    $$("#result .posts li").forEach((li) => li.addEventListener("click", () => {
+      const i = Number(li.dataset.post);
+      map.setView([r.posts[i].lat, r.posts[i].lng], Math.max(map.getZoom(), 17));
+      markers[i].openPopup();
+    }));
+    const card = $("#mapCard");
+    card.hidden = false;
+    card.innerHTML = `<b>${s.on_duty}</b><span>on duty${r.range && r.range.low !== r.range.high ? ` · ${r.range.low}–${r.range.high}` : ""}</span>`;
+    renderApprove();
+  }
+
+  $("#reachToggle").addEventListener("change", (e) => (e.target.checked ? reachLayer.addTo(map) : reachLayer.remove()));
+
+  // ------------------------------------------------------------------ approve & Muster
+  const STATUS_TEXT = { draft: "Draft", approved: "Approved", changed: "Changed since approval", cancelled: "Cancelled" };
+
+  function renderStatus() {
+    const chip = $("#statusChip");
+    chip.textContent = STATUS_TEXT[state.status] + (state.revision ? ` · rev ${state.revision}` : "");
+    chip.className = "chip " + state.status;
+  }
+
+  function renderApprove() {
+    renderStatus();
+    const p = state.plan;
+    const m = state.meta ? state.meta.muster : { pull_enabled: false, webhook_enabled: false };
+    const conn = m.pull_enabled || m.webhook_enabled
+      ? `<span class="ok">Connected</span>: ${[m.pull_enabled ? "Muster pulls approved plans" : "", m.webhook_enabled ? "approvals are pushed to Muster" : ""].filter(Boolean).join(" and ")}.`
+      : `<span class="bad">Not connected</span>. Approved plans are kept here until the Muster connection is set up (see the README).`;
+    let status = "";
+    if (state.status === "approved") status = `Approved by ${esc(p.approved_by)} on ${new Date(p.approved_at).toLocaleString()}.`;
+    if (state.status === "changed") status = `Changed since ${esc(p.approved_by)} approved revision ${state.revision}. Muster still has the approved version until you approve again.`;
+    if (state.status === "cancelled") status = "Cancelled. Muster has been told to release the shifts.";
+    const fill = p && p.muster_fill;
+    const pct = fill && fill.required_total ? Math.round((fill.filled_total / fill.required_total) * 100) : 0;
+    const last = p && p.deliveries && p.deliveries[0];
+    const after = p && p.after_action;
+    $("#approveBody").innerHTML = `
+      <p class="status-line">${conn}</p>
+      ${status ? `<p class="status-line">${status}</p>` : ""}
+      ${fill ? `<div class="fill"><span><b>${fill.filled_total} of ${fill.required_total}</b> slots filled in Muster${fill.overtime_hours != null ? ` · ${fmt(fill.overtime_hours)} overtime hours` : ""}${fill.overtime_cost != null ? ` · $${fmt(fill.overtime_cost)}` : ""}${fill.stale ? " · (for an older revision)" : ""}</span>
+        <div class="meter"><span style="width:${pct}%"></span></div><span class="muted">Reported ${new Date(fill.received_at).toLocaleString()}</span></div>` : ""}
+      ${last ? `<p class="status-line">Last push to Muster: <span class="${last.ok ? "ok" : "bad"}">${last.ok ? "delivered" : "failed"}</span> ${new Date(last.created_at).toLocaleString()}${last.error ? ` — ${esc(last.error)}` : ""} ${m.webhook_enabled ? '<button class="ghost small" id="btnResend">Send again</button>' : ""}</p>` : ""}
+      ${state.status !== "cancelled" ? `<div class="row"><input id="approvedBy" placeholder="Approved by (name and rank)" maxlength="80" value="${esc(store.get("approvedBy", ""))}">
+        <button class="primary" id="btnApprove">${state.status === "draft" ? "Approve and send" : "Approve this version"}</button></div>` : ""}
+      <div class="row">
+        ${state.planId ? '<button class="ghost small" id="btnPayload">See what Muster receives</button>' : ""}
+        ${state.planId && ["approved", "changed"].includes(state.status) ? '<button class="danger small" id="btnCancel">Cancel plan</button>' : ""}
+      </div>
+      ${after ? `<p class="muted">After-action recorded: ${esc(after.staffing.replace("_", " "))}${after.officers_used != null ? `, ${after.officers_used} officers used` : ""}.</p>` : ""}`;
+    $("#afterBlock").hidden = !(state.planId && ["approved", "changed"].includes(state.status));
+    $("#btnApprove")?.addEventListener("click", approve);
+    $("#btnPayload")?.addEventListener("click", showPayload);
+    $("#btnResend")?.addEventListener("click", async () => {
+      try { await api(`/api/plans/${state.planId}/resend`, { method: "POST" }); await openPlan(state.planId, { keepView: true }); toast("Sent to Muster again."); } catch (err) { toast(err.message, true); }
+    });
+    const cancelBtn = $("#btnCancel");
+    cancelBtn?.addEventListener("click", async () => {
+      if (cancelBtn.dataset.confirm !== "1") { cancelBtn.dataset.confirm = "1"; cancelBtn.textContent = "Click again to cancel the plan"; return; }
+      try { await api(`/api/plans/${state.planId}/cancel`, { method: "POST" }); await openPlan(state.planId, { keepView: true }); toast("Plan cancelled."); } catch (err) { toast(err.message, true); }
+    });
+  }
+
+  async function approve() {
+    const who = $("#approvedBy").value.trim();
+    if (who.length < 2) return toast("Enter the name of the person approving.", true);
+    store.set("approvedBy", who);
+    try {
+      await save({ quiet: true });
+      const p = await api(`/api/plans/${state.planId}/approve`, { body: { approved_by: who } });
+      await openPlan(p.id, { keepView: true });
+      const d = p.delivery;
+      toast(d ? (d.ok ? "Approved and sent to Muster." : "Approved, but the push to Muster failed. Muster can still pull it.") : "Approved. Muster picks it up on its next check.");
+    } catch (err) { toast(err.message, true); }
+  }
+
+  async function showPayload() {
+    try {
+      const payload = await api(`/api/plans/${state.planId}/staffing-request`);
+      $("#payloadView").textContent = JSON.stringify(payload, null, 2);
+      $("#dlgPayload").showModal();
+    } catch (err) { toast(err.message, true); }
+  }
+  $("#btnCopyPayload").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#payloadView").textContent); toast("Copied."); } catch { toast("Copy was blocked; select the text instead.", true); }
+  });
+
+  $("#afterForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const num = (k) => (f.get(k) === "" ? null : Number(f.get(k)));
+    try {
+      await api(`/api/plans/${state.planId}/after-action`, { body: { actual_attendance: num("actual_attendance"), officers_used: num("officers_used"), incidents: num("incidents"), staffing: f.get("staffing"), notes: f.get("notes") } });
+      await openPlan(state.planId, { keepView: true });
+      toast("After-action record saved.");
+    } catch (err) { toast(err.message, true); }
+  });
+
+  // ------------------------------------------------------------------ plans
+  async function save({ quiet = false } = {}) {
+    const name = $("#planName").value.trim() || getEvent().name || "Untitled plan";
+    $("#planName").value = name;
+    const body = { name, features: features(), event: getEvent(), excluded_venues: [...state.excluded], result: state.stale ? null : state.result };
+    try {
+      const p = state.planId ? await api(`/api/plans/${state.planId}`, { method: "PUT", body }) : await api("/api/plans", { body });
+      state.planId = p.id;
+      state.plan = { ...(state.plan || {}), ...p };
+      state.status = p.status;
+      state.revision = p.revision;
+      state.dirty = false;
+      history.replaceState(null, "", "#plan-" + p.id);
+      saveDraft();
+      renderStatus();
+      if (state.result) renderApprove();
+      if (!quiet) toast("Saved.");
+    } catch (err) {
+      toast(err.message, true);
+      throw err;
+    }
+  }
+  $("#btnSave").addEventListener("click", () => save().catch(() => {}));
+
+  async function openPlan(id, { keepView = false } = {}) {
+    const p = await api(`/api/plans/${encodeURIComponent(id)}`);
+    state.plan = p;
+    state.planId = p.id;
+    state.status = p.status;
+    state.revision = p.revision;
+    state.excluded = new Set(p.data.excluded_venues || []);
+    $("#planName").value = p.name;
+    loadFeatures(p.data.features);
+    setEvent(p.data.event || {});
+    state.result = p.result;
+    state.stale = false;
+    state.dirty = false;
+    $("#staleNote").hidden = true;
+    map.invalidateSize();
+    if (!keepView && drawn.getLayers().length) map.fitBounds(drawn.getBounds(), { padding: [40, 40], maxZoom: 17, animate: false });
+    history.replaceState(null, "", "#plan-" + p.id);
+    renderResult();
+    renderStatus();
+    if (!p.result) { $("#approveBlock").hidden = true; }
+    fetchPlaces();
+    saveDraft();
+  }
+
+  function newPlan() {
+    state.planId = null; state.plan = null; state.status = "draft"; state.revision = 0;
+    state.result = null; state.stale = false; state.excluded = new Set(); state.dirty = false;
+    $("#planName").value = "";
+    drawn.clearLayers();
+    renderFeatures();
+    form.reset();
+    form.elements.date.value = "";
+    dayInfo();
+    renderResult();
+    renderStatus();
+    state.places = [];
+    renderPlaces();
+    $("#placesInfo").textContent = "Draw an area or route to look up places.";
+    history.replaceState(null, "", location.pathname);
+    store.del("draft");
+  }
+  $("#btnNew").addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    if (state.dirty && b.dataset.confirm !== "1") {
+      b.dataset.confirm = "1"; b.textContent = "Discard changes?";
+      setTimeout(() => { b.dataset.confirm = ""; b.textContent = "New"; }, 4000);
+      return;
+    }
+    b.dataset.confirm = ""; b.textContent = "New";
+    newPlan();
+  });
+
+  $("#btnPlans").addEventListener("click", async () => {
+    const dlg = $("#dlgPlans");
+    const list = $("#plansList");
+    list.innerHTML = '<p class="muted">Loading…</p>';
+    dlg.showModal();
+    try {
+      const { plans } = await api("/api/plans");
+      list.innerHTML = plans.length ? plans.map((p) => `<div class="plan-row"><div><b>${esc(p.name)}</b><small>${esc(p.date || "no date")} · ${STATUS_TEXT[p.status]}${p.revision ? ` · rev ${p.revision}` : ""} · saved ${new Date(p.updated_at).toLocaleDateString()}</small></div>
+        <button class="small" data-open="${esc(p.id)}">Open</button><button class="danger small" data-del="${esc(p.id)}">Delete</button></div>`).join("") : '<p class="muted">No saved plans yet.</p>';
+    } catch (err) { list.innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
+  });
+  $("#plansList").addEventListener("click", async (e) => {
+    const open = e.target.dataset.open;
+    const del = e.target.dataset.del;
+    if (open) { $("#dlgPlans").close(); try { await openPlan(open); } catch (err) { toast(err.message, true); } }
+    if (del) {
+      if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Confirm"; return; }
+      try { await api(`/api/plans/${del}`, { method: "DELETE" }); e.target.closest(".plan-row").remove(); if (del === state.planId) newPlan(); } catch (err) { toast(err.message, true); }
+    }
+  });
+  $$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+
+  // ------------------------------------------------------------------ settings
+  const SETTINGS_SPEC = [
+    ["Agency", [["agency_name", "Agency name", "text"], ["agency_code", "Agency code in Muster", "text", "Letters, digits, hyphens (e.g. VGPD)"], ["timezone", "Time zone", "text", "e.g. America/New_York"]]],
+    ["Crowd", [["attendees_per_officer", "Attendees per officer", "number", "Default 500 (CNA calculator, from the Special Events Contingency Planning Job Aids Manual)"], ["multiplier_cap", "Cap on combined factors", "number"], ["alcohol_factor", "Alcohol served ×", "number"], ["night_factor", "Runs into the night ×", "number"], ["weekend_night_factor", "Friday/Saturday night ×", "number"], ["high_activity_day_factor", "High-activity day ×", "number", "July 4th, New Year's Eve, St. Patrick's Day…"], ["holiday_factor", "Other federal holiday ×", "number"], ["vip_factor", "VIP attending ×", "number"], ["rain_attendance_share", "Crowd share when rain is likely", "number", "0.85 = 15% smaller"], ["spectator_depth_m", "Parade crowd depth each side (m)", "number"], ["area_usable_share", "Standing share of a drawn area", "number", "0.5 = half (buildings, lots)"]]],
+    ["Coverage", [["foot_post_radius_m", "Foot-post reach (m)", "number", "How far one officer is expected to watch and reach"], ["officers_per_foot_post", "Officers per foot post", "number", "2 = pairs"], ["coverage_target", "Share of the area to cover", "number", "0.95 = 95%"], ["traffic_post_coverage_share", "Traffic officer's crowd reach share", "number"], ["venue_buffer_m", "Count places this far outside (m)", "number"], ["hotspot_post_threshold", "Busy-spot score for its own post", "number", "Two bars at night score 6"]]],
+    ["Roads", [["major_crossing_officers", "Officers at major-road closures", "number"], ["minor_crossing_officers", "Officers at side-street closures", "number", "0 = barricade only"], ["route_end_posts", "Officers at staging and at dispersal", "number"]]],
+    ["People and time", [["supervisor_span", "Officers per supervisor", "number"], ["command_threshold", "Add event command at (people)", "number"], ["response_team_size", "Response team size", "number"], ["response_team_min_attendance", "Response team from crowds of", "number"], ["break_relief_after_hours", "Break relief after (hours)", "number"], ["break_relief_ratio", "Posted officers per relief officer", "number"], ["max_shift_hours", "Longest shift (hours)", "number"], ["pre_event_minutes", "Closures and staging start (min before)", "number"], ["foot_post_lead_minutes", "Foot posts start (min before)", "number"], ["dispersal_minutes", "Dispersal lasts (min after)", "number"]]],
+  ];
+  const DICT_SPEC = [["rank_titles", "Rank titles sent to Muster", "text"], ["venue_weights", "How much each kind of place matters", "number"], ["event_type_factors", "Event type ×", "number"]];
+
+  async function openSettings() {
+    try {
+      const [{ settings }, cal] = await Promise.all([api("/api/settings"), api("/api/calibration")]);
+      const f = $("#settingsForm");
+      f.innerHTML = SETTINGS_SPEC.map(([legend, fields]) => `<fieldset><legend>${legend}</legend>${fields.map(([k, label, type, help]) =>
+        `<label>${esc(label)}<input name="${k}" type="${type}" ${type === "number" ? 'step="any" min="0"' : ""} value="${esc(settings[k])}">${help ? `<small>${esc(help)}</small>` : ""}</label>`).join("")}</fieldset>`).join("")
+        + DICT_SPEC.map(([k, legend, type]) => `<fieldset><legend>${legend}</legend>${Object.entries(settings[k]).map(([kk, vv]) =>
+          `<label>${esc(kk.replace(/_/g, " "))}<input data-dict="${k}" name="${k}.${esc(kk)}" type="${type}" ${type === "number" ? 'step="any" min="0"' : ""} value="${esc(vv)}"></label>`).join("")}</fieldset>`).join("")
+        + `<fieldset><legend>Department dates</legend><label style="grid-column:1/-1">One per line: date (MM-DD or YYYY-MM-DD) | name | factor
+          <textarea name="custom_dates" rows="4" placeholder="06-12 | Homecoming weekend | 1.3">${esc((settings.custom_dates || []).map((d) => `${d.date} | ${d.name} | ${d.factor}`).join("\n"))}</textarea></label></fieldset>`;
+      $("#calibration").innerHTML = cal.events ? `<b>From ${cal.events} after-action record${cal.events === 1 ? "" : "s"}:</b> ${cal.suggestions.map(esc).join(" ") || "no suggestions yet."}` : "";
+      $("#dlgSettings").showModal();
+    } catch (err) { toast(err.message, true); }
+  }
+  $("#btnSettings").addEventListener("click", openSettings);
+
+  $("#btnSaveSettings").addEventListener("click", async () => {
+    const out = {};
+    for (const el of $("#settingsForm").elements) {
+      if (!el.name) continue;
+      if (el.dataset.dict) {
+        const [k, kk] = el.name.split(".");
+        out[k] = out[k] || {};
+        out[k][kk] = el.type === "number" ? Number(el.value) : el.value;
+      } else if (el.name === "custom_dates") {
+        out.custom_dates = el.value.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[0])
+          .map(([date, name, factor]) => ({ date, name: name || "Department date", factor: Number(factor) || 1 }));
+      } else {
+        out[el.name] = el.type === "number" ? Number(el.value) : el.value;
+      }
+    }
+    try {
+      await api("/api/settings", { method: "PUT", body: out });
+      await loadMeta();
+      $("#dlgSettings").close();
+      toast("Settings saved. Recalculate to apply them.");
+      if (state.result) { state.stale = true; $("#staleNote").hidden = false; }
+    } catch (err) { toast(err.message, true); }
+  });
+
+  // ------------------------------------------------------------------ search
+  $("#searchForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("#searchInput").value.trim();
+    const box = $("#searchResults");
+    if (q.length < 2) return;
+    box.hidden = false;
+    box.innerHTML = '<button type="button" disabled>Searching…</button>';
+    try {
+      const { results } = await api(`/api/geocode?q=${encodeURIComponent(q)}`);
+      box.innerHTML = results.length ? results.map((r, i) => `<button type="button" data-i="${i}">${esc(r.label)}</button>`).join("") : '<button type="button" disabled>No match</button>';
+      $$("button[data-i]", box).forEach((b) => b.addEventListener("click", () => {
+        const r = results[Number(b.dataset.i)];
+        if (r.bbox && r.bbox.length === 4) map.fitBounds([[r.bbox[0], r.bbox[2]], [r.bbox[1], r.bbox[3]]], { maxZoom: 17 });
+        else map.setView([r.lat, r.lng], 16);
+        box.hidden = true;
+      }));
+    } catch (err) { box.innerHTML = `<button type="button" disabled>${esc(err.message)}</button>`; }
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#searchForm")) $("#searchResults").hidden = true; });
+
+  // ------------------------------------------------------------------ start
+  async function loadMeta() {
+    const [meta, { settings }] = await Promise.all([api("/api/meta"), api("/api/settings")]);
+    state.meta = { ...meta, attendees_per_officer: settings.attendees_per_officer, spectator_depth: settings.spectator_depth_m };
+    $("#agencyName").textContent = meta.agency_name;
+    const sel = $("#eventType");
+    const current = sel.value;
+    sel.innerHTML = meta.event_types.map((t) => `<option value="${t}">${t.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())}</option>`).join("");
+    sel.value = current || "parade";
+  }
+
+  (async function start() {
+    renderFeatures();
+    renderStatus();
+    try { await loadMeta(); } catch (err) { toast(err.message, true); }
+    const m = location.hash.match(/^#plan-([a-z0-9]+)$/);
+    const draft = store.get("draft");
+    if (m) {
+      try { await openPlan(m[1]); return; } catch (err) { toast(err.message, true); }
+    }
+    if (draft && (draft.features?.features?.length || draft.event?.date)) {
+      if (draft.planId) { try { await openPlan(draft.planId); } catch { /* plan gone: restore the draft below */ state.planId = null; } }
+      const savedVersion = state.plan ? JSON.stringify([state.plan.data.features, state.plan.data.event]) : null;
+      $("#planName").value = draft.name || $("#planName").value;
+      loadFeatures(draft.features);
+      setEvent(draft.event || {});
+      state.excluded = new Set(draft.excluded || []);
+      const unsaved = JSON.stringify([features(), getEvent()]) !== savedVersion;
+      if (unsaved && state.plan) { state.dirty = true; if (state.result) { state.stale = true; $("#staleNote").hidden = false; } }
+      if (drawn.getLayers().length) { map.fitBounds(drawn.getBounds(), { padding: [40, 40], maxZoom: 17 }); fetchPlaces(); }
+    }
+  })();
+}

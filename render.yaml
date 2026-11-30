@@ -1,0 +1,31 @@
+# Sentorin Detail on Render. Values marked sync: false are typed into Render's dashboard, never stored here.
+services:
+  - type: web
+    name: sentorin-detail
+    runtime: python
+    plan: starter            # a disk needs a paid instance; one instance (SQLite file)
+    numInstances: 1
+    buildCommand: pip install -r requirements.txt
+    startCommand: cd backend && uvicorn detail.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /api/health
+    disk:
+      name: detail-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DETAIL_DB_PATH
+        value: /var/data/detail.db
+      - key: DETAIL_UI_PASSWORD           # required on the internet: plans show where officers stand
+        sync: false
+      - key: DETAIL_PUBLIC_URL            # https://... where people open Detail (used in links sent to Muster)
+        sync: false
+      - key: DETAIL_CONTACT_EMAIL         # sent to OpenStreetMap services, as their usage policies ask
+        sync: false
+      - key: DETAIL_MUSTER_API_KEY        # long random value; the same value goes into Muster's settings
+        sync: false
+      - key: DETAIL_MUSTER_WEBHOOK_URL    # optional: Muster's webhook address
+        sync: false
+      - key: DETAIL_MUSTER_WEBHOOK_SECRET # optional: shared secret for webhook signatures
+        sync: false

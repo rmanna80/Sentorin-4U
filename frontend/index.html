@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentorin Detail</title>
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/vendor/geoman/leaflet-geoman.css">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7L16 2z" fill="currentColor"/><circle cx="16" cy="15" r="5" fill="none" stroke="#14213d" stroke-width="2.4"/><path d="M16 6v4M16 20v4M7 15h4M21 15h4" stroke="#14213d" stroke-width="2.4"/></svg>
+    <div><strong>Sentorin Detail</strong><span id="agencyName">Event staffing planner</span></div>
+  </div>
+  <input id="planName" class="plan-name" placeholder="Untitled plan" maxlength="120" aria-label="Plan name">
+  <span id="statusChip" class="chip">Draft</span>
+  <nav class="top-actions">
+    <button id="btnPlans" class="ghost">Plans</button>
+    <button id="btnNew" class="ghost">New</button>
+    <button id="btnSave">Save</button>
+    <button id="btnSettings" class="ghost" aria-label="Department settings">Settings</button>
+  </nav>
+</header>
+
+<main class="layout">
+  <aside class="panel" id="panel">
+    <section class="block">
+      <h2>Where</h2>
+      <p class="hint">Draw the area to cover, the parade route, or both. Add posts you already know you need and spots you know get busy.</p>
+      <div class="tools" role="toolbar" aria-label="Map tools">
+        <button data-tool="area" class="tool"><i class="ico ico-area"></i>Event area</button>
+        <button data-tool="route" class="tool"><i class="ico ico-route"></i>Parade route</button>
+        <button data-tool="post" class="tool"><i class="ico ico-post"></i>Post</button>
+        <button data-tool="hotspot" class="tool"><i class="ico ico-hot"></i>Hotspot</button>
+        <button data-tool="edit" class="tool small">Edit shapes</button>
+        <button data-tool="remove" class="tool small">Remove</button>
+      </div>
+      <div id="featureList" class="features"></div>
+    </section>
+
+    <section class="block">
+      <h2>When and what</h2>
+      <form id="eventForm" class="form" autocomplete="off">
+        <label class="wide">Event name<input name="name" maxlength="120" placeholder="Fourth of July Parade"></label>
+        <label>Type<select name="event_type" id="eventType"></select></label>
+        <label>Date<input name="date" type="date" required></label>
+        <label>Starts<input name="start_time" type="time" value="18:00" required></label>
+        <label>Ends<input name="end_time" type="time" value="21:00" required></label>
+        <p id="dayInfo" class="day-info wide"></p>
+        <label>Expected crowd<input name="expected_attendance" type="number" min="0" step="50" placeholder="Blank = estimate"></label>
+        <label>Crowd density
+          <select name="crowd_density">
+            <option value="light">Light (room to walk)</option>
+            <option value="moderate" selected>Moderate (steady)</option>
+            <option value="dense">Dense (packed)</option>
+          </select>
+        </label>
+        <label>Past incidents
+          <select name="incident_history"><option value="none">None</option><option value="minor">Minor</option><option value="serious">Serious</option></select>
+        </label>
+        <label>Threat level
+          <select name="threat_level"><option value="low">Low</option><option value="elevated">Elevated</option><option value="high">High</option></select>
+        </label>
+        <label>Weather
+          <select name="weather"><option value="normal">Normal</option><option value="hot">Hot (90°F+)</option><option value="cold">Cold</option><option value="rain">Rain likely</option><option value="severe">Severe / storms</option></select>
+        </label>
+        <div class="forecast"><button type="button" id="btnForecast" class="ghost small">Get forecast</button><span id="forecastInfo"></span></div>
+        <label class="check"><input type="checkbox" name="alcohol"> Alcohol served at the event</label>
+        <label class="check"><input type="checkbox" name="vip"> VIP or dignitary attending</label>
+        <label class="wide">Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Anything the commander should know"></textarea></label>
+      </form>
+    </section>
+
+    <section class="block">
+      <h2>Places nearby</h2>
+      <p class="hint">Bars, venues, attractions, transit and schools from OpenStreetMap. Untick any that do not apply (closed, wrong, irrelevant).</p>
+      <div id="placesInfo" class="muted">Draw an area or route to look up places.</div>
+      <div id="placesList" class="places"></div>
+    </section>
+
+    <div class="calc-bar">
+      <span id="staleNote" class="stale" hidden>Inputs changed since the last calculation</span>
+      <button id="btnCalc" class="primary">Calculate staffing</button>
+    </div>
+
+    <section class="block" id="resultBlock" hidden>
+      <h2>Staffing</h2>
+      <div id="result"></div>
+    </section>
+
+    <section class="block" id="approveBlock" hidden>
+      <h2>Approve and send to Muster</h2>
+      <div id="approveBody"></div>
+    </section>
+
+    <section class="block" id="afterBlock" hidden>
+      <h2>After the event</h2>
+      <p class="hint">What actually happened. Over time these records show whether the department's numbers run high or low.</p>
+      <form id="afterForm" class="form">
+        <label>Actual crowd<input name="actual_attendance" type="number" min="0"></label>
+        <label>Officers used<input name="officers_used" type="number" min="0"></label>
+        <label>Incidents<input name="incidents" type="number" min="0"></label>
+        <label>Staffing was
+          <select name="staffing"><option value="about_right">About right</option><option value="too_few">Too few</option><option value="too_many">Too many</option></select>
+        </label>
+        <label class="wide">Notes<textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+        <button type="submit" class="ghost wide">Save after-action record</button>
+      </form>
+    </section>
+  </aside>
+
+  <div class="map-wrap">
+    <div id="map" aria-label="Map"></div>
+    <form id="searchForm" class="search" role="search">
+      <input id="searchInput" type="search" placeholder="Find a town or address" aria-label="Find a town or address">
+      <div id="searchResults" class="search-results" hidden></div>
+    </form>
+    <div id="toolHint" class="tool-hint" hidden></div>
+    <div id="mapCard" class="map-card" hidden></div>
+    <label class="reach-toggle"><input type="checkbox" id="reachToggle"> Show each post's reach</label>
+  </div>
+</main>
+
+<dialog id="dlgPlans" class="dialog">
+  <header><h2>Plans</h2><button class="ghost close" data-close>Close</button></header>
+  <div id="plansList" class="plans-list"></div>
+</dialog>
+
+<dialog id="dlgSettings" class="dialog wide">
+  <header><h2>Department settings</h2><button class="ghost close" data-close>Close</button></header>
+  <div id="calibration" class="calibration"></div>
+  <form id="settingsForm" class="settings"></form>
+  <footer><button id="btnSaveSettings" class="primary">Save settings</button></footer>
+</dialog>
+
+<dialog id="dlgPayload" class="dialog wide">
+  <header><h2>What Muster receives</h2><button class="ghost close" data-close>Close</button></header>
+  <p class="hint">The staffing request Muster pulls (or receives by webhook) for this plan. One slot per officer per shift; slot IDs stay the same when the plan is re-approved.</p>
+  <div class="row"><button id="btnCopyPayload" class="ghost small">Copy</button></div>
+  <pre id="payloadView" class="code"></pre>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/vendor/geoman/leaflet-geoman.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

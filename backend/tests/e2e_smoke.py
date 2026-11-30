@@ -1,0 +1,173 @@
+"""Browser smoke test: draw a parade route, calculate, approve, and watch a mock Muster fill it.
+
+Runs Detail and tools/mock_muster.py on local ports with the synthetic town, then drives
+Chrome with Playwright. Map tiles and address search are stubbed, so no internet is needed.
+
+    pip install playwright && python -m playwright install chromium
+    python backend/tests/e2e_smoke.py            # screenshots go to ./e2e-shots
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "backend" / "tests" / "fixtures" / "town.json"
+SHOTS = Path(os.environ.get("E2E_SHOTS", ROOT / "e2e-shots"))
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                    "1f15c4890000000d49444154789c63f8ffff3f0005fe02fea7d6a0d30000000049454e44ae426082")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_up(url: str, seconds: float = 20) -> None:
+    import httpx
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if httpx.get(url, timeout=1).status_code < 500:
+                return
+        except httpx.HTTPError:
+            time.sleep(0.2)
+    raise RuntimeError(f"{url} did not start")
+
+
+def main() -> int:
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    port, mport = free_port(), free_port()
+    db = Path(tempfile.mkdtemp()) / "e2e.db"
+    env = {**os.environ, "DETAIL_DB_PATH": str(db), "DETAIL_OSM_FIXTURE": str(FIXTURE),
+           "DETAIL_MUSTER_API_KEY": "e2e-key", "DETAIL_MUSTER_WEBHOOK_URL": f"http://127.0.0.1:{mport}/webhook",
+           "DETAIL_MUSTER_WEBHOOK_SECRET": "e2e-secret", "DETAIL_URL": f"http://127.0.0.1:{port}",
+           "MOCK_MUSTER_PORT": str(mport), "DETAIL_SOLVER_SECONDS": "3"}
+    detail = subprocess.Popen([sys.executable, "-m", "uvicorn", "detail.main:app", "--port", str(port)],
+                              cwd=ROOT / "backend", env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    mock = subprocess.Popen([sys.executable, str(ROOT / "tools" / "mock_muster.py")], cwd=ROOT, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    errors: list[str] = []
+    try:
+        wait_up(f"http://127.0.0.1:{port}/api/health")
+        wait_up(f"http://127.0.0.1:{mport}/")
+        with sync_playwright() as pw:
+            exe = os.environ.get("CHROME_PATH") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
+            browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/*tile.openstreetmap.org/**", lambda r: r.fulfill(body=PNG, content_type="image/png"))
+            page.route("**/*basemaps.cartocdn.com/**", lambda r: r.fulfill(body=PNG, content_type="image/png"))
+
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.wait_for_selector("#featureList .muted")
+            page.evaluate("detailMap.setView([41.4, -74.3285], 16)")
+            page.wait_for_timeout(300)
+
+            def px(lat, lng):
+                p = page.evaluate(f"(() => {{ const p = detailMap.latLngToContainerPoint([{lat}, {lng}]); return [p.x, p.y]; }})()")
+                box = page.locator("#map").bounding_box()
+                return box["x"] + p[0], box["y"] + p[1]
+
+            # parade route along Main Street (x metres east -> lng)
+            pts = [(41.40003, -74.33359), (41.40002, -74.32880), (41.40004, -74.32353)]
+            page.click('button[data-tool="route"]')
+            for lat, lng in pts:
+                x, y = px(lat, lng)
+                page.mouse.click(x, y)
+                page.wait_for_timeout(120)
+            x, y = px(*pts[-1])
+            page.mouse.click(x, y)  # finish on the last point
+            page.wait_for_selector(".feature .kind:text('Route')")
+
+            # a known post by the planner
+            page.click('button[data-tool="post"]')
+            x, y = px(41.40030, -74.33180)
+            page.mouse.click(x, y)
+            page.wait_for_selector(".feature .kind:text('Post')")
+
+            page.fill('input[name="name"]', "Fourth of July Parade")
+            page.fill('input[name="date"]', "2027-07-04")
+            page.fill('input[name="start_time"]', "18:00")
+            page.fill('input[name="end_time"]', "21:30")
+            page.fill('input[name="expected_attendance"]', "3000")
+            page.wait_for_function("document.querySelector('#dayInfo').textContent.includes('Independence')")
+            page.wait_for_function("document.querySelector('#placesInfo').textContent.includes('places')")
+
+            page.click("#btnCalc")
+            page.wait_for_selector("#result .big")
+            total = int(page.inner_text("#result .big"))
+            posts = page.locator("#result .posts li").count()
+            print(f"calculated: {total} on duty, {posts} posts")
+            assert total > 10 and posts >= 10
+            page.locator("#result .posts li").first.click()
+            page.wait_for_selector(".leaflet-popup-content")
+            page.evaluate("detailMap.setView([41.4, -74.3295], 16)")
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(SHOTS / "1-calculated.png"))
+
+            page.fill("#planName", "July 4th parade 2027")
+            page.click("#btnSave")
+            try:
+                page.wait_for_function("document.querySelector('#toast').textContent.includes('Saved')", timeout=8000)
+            except Exception:
+                page.screenshot(path=str(SHOTS / "fail-save.png"))
+                print("toast:", page.inner_text("#toast"), "| hidden:", page.get_attribute("#toast", "hidden"))
+                raise
+            page.fill("#approvedBy", "Chief A. Example")
+            page.click("#btnApprove")
+            page.wait_for_function("document.querySelector('#statusChip').textContent.includes('Approved')")
+            page.wait_for_timeout(3500)  # mock Muster fills after ~2 s
+            page.reload()
+            page.wait_for_selector("#approveBody .fill", timeout=10000)
+            fill_text = page.inner_text("#approveBody .fill")
+            print("muster:", fill_text.splitlines()[0])
+            assert "slots filled" in fill_text
+            page.locator("#approveBlock").scroll_into_view_if_needed()
+            page.screenshot(path=str(SHOTS / "2-approved.png"))
+
+            page.click("#btnPayload")
+            page.wait_for_selector("#dlgPayload[open]")
+            assert "sentorin.detail.staffing_request/v1" in page.inner_text("#payloadView")
+            page.click("#dlgPayload [data-close]")
+
+            page.click("#btnSettings")
+            page.wait_for_selector("#dlgSettings[open] input[name='attendees_per_officer']")
+            page.screenshot(path=str(SHOTS / "3-settings.png"))
+            page.click("#dlgSettings [data-close]")
+
+            mobile = browser.new_page(viewport={"width": 390, "height": 844})
+            mobile.route("**/*tile.openstreetmap.org/**", lambda r: r.fulfill(body=PNG, content_type="image/png"))
+            mobile.on("pageerror", lambda e: errors.append(str(e)))
+            mobile.goto(page.url)
+            mobile.wait_for_selector("#result .big")
+            width = mobile.evaluate("document.documentElement.scrollWidth")
+            assert width <= 390, f"page wider than phone: {width}"
+            mobile.screenshot(path=str(SHOTS / "4-phone.png"), full_page=False)
+            browser.close()
+    finally:
+        detail.terminate()
+        mock.terminate()
+        out = mock.communicate(timeout=5)[0] if mock.stdout else ""
+        print("--- mock Muster said ---")
+        print("\n".join(line for line in out.splitlines() if "open shift" in line or "rev" in line or "fill" in line)[:2000])
+    real = [e for e in errors if "favicon" not in e]
+    if real:
+        print("browser errors:", *real, sep="\n  ")
+        return 1
+    print(f"OK — screenshots in {SHOTS}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,410 @@
+{
+ "elements": [
+  {
+   "type": "way",
+   "id": 1001,
+   "tags": {
+    "highway": "secondary",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3359879
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.33
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1002,
+   "tags": {
+    "highway": "secondary",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.33
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.321617
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1003,
+   "tags": {
+    "highway": "residential",
+    "name": "Erie Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4013566,
+     "lon": -74.3359879
+    },
+    {
+     "lat": 41.4013566,
+     "lon": -74.321617
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1004,
+   "tags": {
+    "highway": "residential",
+    "name": "Murray Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.3328742
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.3328742
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1005,
+   "tags": {
+    "highway": "residential",
+    "name": "Murray Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3328742
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.3328742
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1006,
+   "tags": {
+    "highway": "residential",
+    "name": "Church Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.3314371
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.3314371
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1007,
+   "tags": {
+    "highway": "residential",
+    "name": "Church Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3314371
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.3314371
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1008,
+   "tags": {
+    "highway": "primary",
+    "name": "Greenwich Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.33
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.33
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1009,
+   "tags": {
+    "highway": "primary",
+    "name": "Greenwich Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.33
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.33
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1010,
+   "tags": {
+    "highway": "residential",
+    "name": "Park Place"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.3285629
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.3285629
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1011,
+   "tags": {
+    "highway": "residential",
+    "name": "Park Place"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3285629
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.3285629
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1012,
+   "tags": {
+    "highway": "residential",
+    "name": "South Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.3271258
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.3271258
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1013,
+   "tags": {
+    "highway": "residential",
+    "name": "South Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3271258
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.3271258
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1014,
+   "tags": {
+    "highway": "residential",
+    "name": "Webster Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.3256887
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.3256887
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1015,
+   "tags": {
+    "highway": "residential",
+    "name": "Webster Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3256887
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.3256887
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1016,
+   "tags": {
+    "highway": "tertiary",
+    "name": "Erie Road"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972869,
+     "lon": -74.3242517
+    },
+    {
+     "lat": 41.4,
+     "lon": -74.3242517
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 1017,
+   "tags": {
+    "highway": "tertiary",
+    "name": "Erie Road"
+   },
+   "geometry": [
+    {
+     "lat": 41.4,
+     "lon": -74.3242517
+    },
+    {
+     "lat": 41.4027131,
+     "lon": -74.3242517
+    }
+   ]
+  },
+  {
+   "type": "node",
+   "id": 1018,
+   "lat": 41.4001809,
+   "lon": -74.3292815,
+   "tags": {
+    "name": "Main Street Tavern",
+    "amenity": "bar"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1019,
+   "lat": 41.3998191,
+   "lon": -74.3289222,
+   "tags": {
+    "name": "The Rusty Nail",
+    "amenity": "pub"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1020,
+   "lat": 41.4002261,
+   "lon": -74.3286827,
+   "tags": {
+    "name": "Night Owl",
+    "amenity": "nightclub"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1021,
+   "lat": 41.4001809,
+   "lon": -74.3317964,
+   "tags": {
+    "name": "Corner Diner",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1022,
+   "lat": 41.4003617,
+   "lon": -74.3264073,
+   "tags": {
+    "name": "Village History Museum",
+    "tourism": "museum"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1023,
+   "lat": 41.3992765,
+   "lon": -74.3276049,
+   "tags": {
+    "name": "Church Park",
+    "leisure": "park"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1024,
+   "lat": 41.3994574,
+   "lon": -74.3323951,
+   "tags": {
+    "name": "Village Elementary School",
+    "amenity": "school"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1025,
+   "lat": 41.3987339,
+   "lon": -74.3249702,
+   "tags": {
+    "name": "Valley Medical Center",
+    "amenity": "hospital"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1026,
+   "lat": 41.3997739,
+   "lon": -74.3305988,
+   "tags": {
+    "name": "Main Street Wine & Spirits",
+    "shop": "alcohol"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1027,
+   "lat": 41.4081393,
+   "lon": -74.3288024,
+   "tags": {
+    "name": "Far Away Bar",
+    "amenity": "bar"
+   }
+  }
+ ]
+}

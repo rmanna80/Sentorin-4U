@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+jsonschema>=4.20         # checks payloads against contracts/staffing_request.v1.schema.json
+playwright>=1.45         # browser smoke test: then run  python -m playwright install chromium

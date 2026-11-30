@@ -1,0 +1,413 @@
+{
+  "schema": "sentorin.detail.staffing_request/v1",
+  "request_id": "sr_3f331c570091",
+  "plan_id": "3f331c570091",
+  "revision": 1,
+  "status": "approved",
+  "agency": {
+    "code": "DEMO",
+    "name": "Example Village Police Department"
+  },
+  "event": {
+    "name": "Fourth of July Parade",
+    "type": "parade",
+    "date": "2027-07-04",
+    "start": "2027-07-04T18:00:00-04:00",
+    "end": "2027-07-04T21:30:00-04:00",
+    "timezone": "America/New_York",
+    "expected_attendance": 3000,
+    "center": {
+      "lat": 41.400025,
+      "lng": -74.328563
+    }
+  },
+  "report_time": "2027-07-04T17:00:00-04:00",
+  "release_time": "2027-07-04T22:15:00-04:00",
+  "totals": {
+    "on_duty": 22,
+    "people_needed": 22,
+    "shifts": 1,
+    "slots": 22,
+    "range": {
+      "low": 22,
+      "expected": 22,
+      "high": 22,
+      "attendance_low": 2250,
+      "attendance_high": 4050
+    }
+  },
+  "positions": [
+    {
+      "position_id": "traffic:0",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Main Street at Murray Avenue",
+      "note": "Fourth of July Parade: Closure at a route crossing (side street)",
+      "location": {
+        "lat": 41.400026,
+        "lng": -74.332874
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "06c19b40-2a8c-59c1-a0bc-685398652a75",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "traffic:1",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Main Street at Church Street",
+      "note": "Fourth of July Parade: Closure at a route crossing (side street)",
+      "location": {
+        "lat": 41.400023,
+        "lng": -74.331437
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "a16fd326-5076-5985-a5f2-ef104831f455",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "traffic:2",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 2,
+      "post": "Main Street at Greenwich Avenue",
+      "note": "Fourth of July Parade: Closure at a route crossing (major road)",
+      "location": {
+        "lat": 41.40002,
+        "lng": -74.33
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "4aa579fb-8c94-5d08-81a2-6bb706d4b8ea",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        },
+        {
+          "slot_id": "c8acdc4e-d6e9-5721-8db4-4c9d2b9cc792",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "traffic:3",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Main Street at Park Place",
+      "note": "Fourth of July Parade: Closure at a route crossing (side street)",
+      "location": {
+        "lat": 41.400019,
+        "lng": -74.328563
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "14d18d12-f04f-5b99-a6e2-f35a59bdd62a",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "traffic:4",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Main Street at South Street",
+      "note": "Fourth of July Parade: Closure at a route crossing (side street)",
+      "location": {
+        "lat": 41.400024,
+        "lng": -74.327126
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "ce6ec30f-4023-5a75-a089-26ec8a577ecf",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "traffic:5",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Main Street at Webster Avenue",
+      "note": "Fourth of July Parade: Closure at a route crossing (side street)",
+      "location": {
+        "lat": 41.400029,
+        "lng": -74.325689
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "cdadba0c-27e4-580e-81ca-bf115476c4de",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "traffic:6",
+      "role": "traffic_control",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Main Street at Erie Road",
+      "note": "Fourth of July Parade: Closure at a route crossing (side street)",
+      "location": {
+        "lat": 41.400034,
+        "lng": -74.324252
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "4aaa9e3b-a7a1-5b09-b020-0840ab6b5dde",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "staging:route-0",
+      "role": "staging",
+      "rank_title": "Officer",
+      "count": 2,
+      "post": "Staging \u2014 Main Street route",
+      "note": "Fourth of July Parade: Parade forms up here: units, floats and spectators arriving",
+      "location": {
+        "lat": 41.400027,
+        "lng": -74.333593
+      },
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T21:30:00-04:00",
+      "slots": [
+        {
+          "slot_id": "1452b5da-0e55-59be-bcf2-4b529a29c05d",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T21:30:00-04:00"
+        },
+        {
+          "slot_id": "da5eee6a-95fe-5705-984b-1bbe11412b0e",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T21:30:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "dispersal:route-0",
+      "role": "dispersal",
+      "rank_title": "Officer",
+      "count": 2,
+      "post": "Dispersal \u2014 Main Street route",
+      "note": "Fourth of July Parade: Parade breaks up here: units leaving, crowd moving out",
+      "location": {
+        "lat": 41.400036,
+        "lng": -74.323533
+      },
+      "report_time": "2027-07-04T18:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "1cf0165d-1aaf-52dc-8caf-404312926e0a",
+          "block": 0,
+          "starts_at": "2027-07-04T18:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        },
+        {
+          "slot_id": "fcbab758-d9fe-5ea2-88b0-c63e49c7e2e4",
+          "block": 0,
+          "starts_at": "2027-07-04T18:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "hotspot:0",
+      "role": "hotspot_post",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Busy spot \u2014 Main Street Tavern",
+      "note": "Fourth of July Parade: Main Street Tavern, The Rusty Nail, Night Owl (score 9.0, posts start at 6)",
+      "location": {
+        "lat": 41.400075,
+        "lng": -74.328962
+      },
+      "report_time": "2027-07-04T17:30:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "8c04f942-d9fc-5c1b-8e2c-6d9019a9bd03",
+          "block": 0,
+          "starts_at": "2027-07-04T17:30:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "foot:1",
+      "role": "foot_post",
+      "rank_title": "Officer",
+      "count": 1,
+      "post": "Foot post 1 \u2014 Main Street",
+      "note": "Fourth of July Parade: Keeps this part of the area within 96 m of an officer",
+      "location": {
+        "lat": 41.400096,
+        "lng": -74.32727
+      },
+      "report_time": "2027-07-04T17:30:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "a205bcfa-b011-55c5-a510-c28515f51b4c",
+          "block": 0,
+          "starts_at": "2027-07-04T17:30:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "response_team",
+      "role": "response_team",
+      "rank_title": "Officer",
+      "count": 2,
+      "post": "Fourth of July Parade \u2014 response team",
+      "note": "Fourth of July Parade: Mobile unit for calls inside the event",
+      "location": null,
+      "report_time": "2027-07-04T17:30:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "5600d966-2217-537a-bdeb-d5d4904e6ce4",
+          "block": 0,
+          "starts_at": "2027-07-04T17:30:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        },
+        {
+          "slot_id": "dd9b6115-2317-53e5-9016-d4ab0dd5a70b",
+          "block": 0,
+          "starts_at": "2027-07-04T17:30:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "break_relief",
+      "role": "break_relief",
+      "rank_title": "Officer",
+      "count": 2,
+      "post": "Fourth of July Parade \u2014 break relief",
+      "note": "Fourth of July Parade: Relieves posted officers for breaks",
+      "location": null,
+      "report_time": "2027-07-04T18:00:00-04:00",
+      "release_time": "2027-07-04T21:30:00-04:00",
+      "slots": [
+        {
+          "slot_id": "88ad9cc0-d5fe-58c2-8776-a1bb8c82d9ce",
+          "block": 0,
+          "starts_at": "2027-07-04T18:00:00-04:00",
+          "ends_at": "2027-07-04T21:30:00-04:00"
+        },
+        {
+          "slot_id": "3a00fe4b-ac3d-5bd1-9bc8-87be0162f094",
+          "block": 0,
+          "starts_at": "2027-07-04T18:00:00-04:00",
+          "ends_at": "2027-07-04T21:30:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "supervisor",
+      "role": "supervisor",
+      "rank_title": "Sergeant",
+      "count": 3,
+      "post": "Fourth of July Parade \u2014 supervisor",
+      "note": "Fourth of July Parade: Supervises posted officers",
+      "location": null,
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "8bcdcee3-8cb8-5eb6-9599-8d1946c87d57",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        },
+        {
+          "slot_id": "77e97ef1-e985-5271-94ee-f4a1a8185bcd",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        },
+        {
+          "slot_id": "a66324f8-e32e-50b7-ad89-fffc7c9e9ba0",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    },
+    {
+      "position_id": "event_command",
+      "role": "event_command",
+      "rank_title": "Lieutenant",
+      "count": 1,
+      "post": "Fourth of July Parade \u2014 event command",
+      "note": "Fourth of July Parade: Commands the detail",
+      "location": null,
+      "report_time": "2027-07-04T17:00:00-04:00",
+      "release_time": "2027-07-04T22:15:00-04:00",
+      "slots": [
+        {
+          "slot_id": "34e8b11c-e6a8-57db-bc97-5a932326e947",
+          "block": 0,
+          "starts_at": "2027-07-04T17:00:00-04:00",
+          "ends_at": "2027-07-04T22:15:00-04:00"
+        }
+      ]
+    }
+  ],
+  "muster_hints": {
+    "create_shifts_as": "draft",
+    "offer_overtime": true
+  },
+  "approved": {
+    "by": "Chief A. Example",
+    "at": "2026-11-30T03:26:59+00:00"
+  },
+  "links": {
+    "plan": null
+  },
+  "generated_at": "2026-11-30T03:26:59+00:00"
+}
