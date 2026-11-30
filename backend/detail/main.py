@@ -1,7 +1,7 @@
 """Sentorin Detail web server: the planner screens, their API and the Muster connection.
 
     cd backend
-    uvicorn detail.main:app --reload
+    uvicorn detail.main:app --reload --port 8100   (Muster's dev server uses 8000)
 """
 
 from __future__ import annotations
@@ -19,7 +19,22 @@ from .config import get_env
 from .db import Store
 from .integration import router as integration_router
 
-OPEN_PATHS = ("/api/v1/muster/", "/api/health")
+OPEN_PATHS = ("/api/v1/muster/", "/api/health", "/sw.js")
+
+# Detail has no service worker. If another app at this address left one behind (Muster's
+# dev server also uses port 8000), the browser keeps serving that app's cached pages and
+# only asks the server for /sw.js. Answering with this worker replaces it: it removes itself
+# and reloads the tab, so the next load comes from Detail. Other apps' stored data is untouched.
+RETIRE_SERVICE_WORKER = """// Sentorin Detail: retire a service worker left at this address by another app.
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    await self.registration.unregister();
+    const tabs = await self.clients.matchAll({ type: 'window' });
+    for (const tab of tabs) tab.navigate(tab.url);
+  })());
+});
+"""
 
 
 def create_app(env=None) -> FastAPI:
@@ -56,6 +71,11 @@ def create_app(env=None) -> FastAPI:
     @app.exception_handler(ValueError)
     async def value_error(_request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.get("/sw.js", include_in_schema=False)
+    def retire_service_worker():
+        return Response(RETIRE_SERVICE_WORKER, media_type="application/javascript",
+                        headers={"Cache-Control": "no-store"})
 
     frontend = env.frontend_dir
     if frontend.exists():

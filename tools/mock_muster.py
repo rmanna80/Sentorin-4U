@@ -7,10 +7,10 @@ most of the slots from the overtime list, and reports the count back.
     $env:DETAIL_MUSTER_API_KEY="dev-key"
     $env:DETAIL_MUSTER_WEBHOOK_URL="http://127.0.0.1:8090/webhook"
     $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
-    cd backend; uvicorn detail.main:app --port 8000
+    cd backend; uvicorn detail.main:app --port 8100
 
     # terminal 2 (pretend Muster)
-    $env:DETAIL_URL="http://127.0.0.1:8000"; $env:DETAIL_MUSTER_API_KEY="dev-key"; $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
+    $env:DETAIL_URL="http://127.0.0.1:8100"; $env:DETAIL_MUSTER_API_KEY="dev-key"; $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
     python tools/mock_muster.py
 
 Approve a plan in Detail: this window prints the shifts it would create, and
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations" / "m
 from detail_connector import DetailClient, plan_changes, verify_webhook  # noqa: E402
 
 SECRET = os.environ.get("DETAIL_MUSTER_WEBHOOK_SECRET", "dev-secret")
-CLIENT = DetailClient(os.environ.get("DETAIL_URL", "http://127.0.0.1:8000"),
+CLIENT = DetailClient(os.environ.get("DETAIL_URL", "http://127.0.0.1:8100"),
                       os.environ.get("DETAIL_MUSTER_API_KEY", "dev-key"))
 FILL_SHARE = float(os.environ.get("MOCK_FILL_SHARE", "0.85"))
 

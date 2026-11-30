@@ -143,3 +143,12 @@ def test_after_action_feeds_calibration(make_client):
                json={"actual_attendance": att, "officers_used": used, "staffing": "about_right"})
     cal = c.get("/api/calibration").json()
     assert cal["about_right"] == 3 and cal["observed_attendees_per_officer"] == 300
+
+
+def test_leftover_service_worker_is_retired(make_client):
+    # Muster's dev server uses the same port; its cached app must not hide Detail
+    c = make_client(DETAIL_UI_PASSWORD="letmein")
+    r = c.get("/sw.js")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/javascript")
+    assert "unregister()" in r.text and r.headers["cache-control"] == "no-store"

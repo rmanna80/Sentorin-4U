@@ -48,10 +48,14 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 cd backend
-uvicorn detail.main:app --reload --port 8000
+uvicorn detail.main:app --reload --port 8100
 ```
 
-Open <http://127.0.0.1:8000>. Plans are saved in `data\detail.db` (created on first run).
+Open <http://127.0.0.1:8100>. Plans are saved in `data\detail.db` (created on first run).
+
+Detail uses port **8100** because Muster's development server uses 8000, so both can run
+side by side. If a browser ever shows Muster's sign-in page at Detail's address, it is
+Muster's offline copy left in the browser; reload once and Detail removes it.
 
 ### Your first plan
 
@@ -87,12 +91,12 @@ Two PowerShell windows, both in the repository folder with the virtual environme
 $env:DETAIL_MUSTER_API_KEY="dev-key"
 $env:DETAIL_MUSTER_WEBHOOK_URL="http://127.0.0.1:8090/webhook"
 $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
-cd backend; uvicorn detail.main:app --port 8000
+cd backend; uvicorn detail.main:app --port 8100
 ```
 
 ```powershell
 # window 2: the pretend Muster
-$env:DETAIL_URL="http://127.0.0.1:8000"; $env:DETAIL_MUSTER_API_KEY="dev-key"; $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
+$env:DETAIL_URL="http://127.0.0.1:8100"; $env:DETAIL_MUSTER_API_KEY="dev-key"; $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
 python tools\mock_muster.py
 ```
 
