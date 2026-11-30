@@ -79,10 +79,11 @@
   const saved = store.get("view");
   const map = L.map("map", { zoomControl: true }).setView(saved ? saved.center : [39.5, -98.35], saved ? saved.zoom : 4);
   const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19, referrerPolicy: "strict-origin-when-cross-origin", // OSM blocks tiles without a Referer
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
   const light = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-    maxZoom: 20, subdomains: "abcd",
+    maxZoom: 20, subdomains: "abcd", referrerPolicy: "strict-origin-when-cross-origin",
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
   });
   L.control.layers({ Streets: streets, Light: light }, null, { position: "bottomleft" }).addTo(map);

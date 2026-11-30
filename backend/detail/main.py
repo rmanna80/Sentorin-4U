@@ -61,7 +61,9 @@ def create_app(env=None) -> FastAPI:
                                 headers={"WWW-Authenticate": 'Basic realm="Sentorin Detail"'})
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "same-origin")
+        # Send only our origin to other sites. OpenStreetMap refuses map tiles without a Referer;
+        # plan ids live in the URL hash, which browsers never send.
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 

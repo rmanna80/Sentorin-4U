@@ -152,3 +152,9 @@ def test_leftover_service_worker_is_retired(make_client):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("application/javascript")
     assert "unregister()" in r.text and r.headers["cache-control"] == "no-store"
+
+
+def test_pages_send_a_referer_to_map_tile_servers(make_client):
+    # OpenStreetMap answers 403 "Access blocked" to tile requests without a Referer
+    r = make_client().get("/api/health")
+    assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
