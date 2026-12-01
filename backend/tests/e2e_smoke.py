@@ -191,6 +191,24 @@ def main() -> int:
             assert page.inner_text("#statusChip").startswith("Draft")
             print("copied:", page.input_value("#planName"))
 
+            # several event areas: each is planned on its own and gets its own line
+            page.evaluate("detailMap.setView([41.4, -74.3285], 16)")
+            page.wait_for_timeout(300)
+            for corners in ([(41.4012, -74.3330), (41.4012, -74.3300), (41.4022, -74.3300), (41.4022, -74.3330)],
+                            [(41.4012, -74.3260), (41.4012, -74.3230), (41.4022, -74.3230), (41.4022, -74.3260)]):
+                page.click('button[data-tool="area"]')
+                for lat, lng in corners + corners[:1]:
+                    page.mouse.click(*px(lat, lng))
+                    page.wait_for_timeout(120)
+            page.wait_for_function("document.querySelectorAll('#featureList .feature').length === 5")
+            page.locator("#featureList .feature", has_text="Area").nth(1).locator("input[data-prop='crowd']").fill("800")
+            page.click("#btnCalc")
+            page.wait_for_function("document.querySelector('#staleNote').hidden && document.querySelector('#result').textContent.includes('Event area 2')")
+            lines = [t for t in page.locator("#result table.breakdown tr").all_inner_texts() if "Foot posts" in t]
+            print("area lines:", [l.split("\n")[0] for l in lines])
+            assert any("Event area 2" in l for l in lines) and any("Event area\t" in l or l.startswith("Foot posts: Event area\n") for l in lines)
+            page.screenshot(path=str(SHOTS / "7-two-areas.png"))
+
             mobile = browser.new_page(viewport={"width": 390, "height": 844})
             mobile.route("**/*tile.openstreetmap.org/**", lambda r: r.fulfill(body=PNG, content_type="image/png"))
             mobile.on("pageerror", lambda e: errors.append(str(e)))

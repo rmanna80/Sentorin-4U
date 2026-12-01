@@ -25,6 +25,9 @@ Detail is a separate app from Muster. They connect through a small API (see
   reach of an officer, found by an exact optimiser where it can finish in time
   ("proven fewest"). In an event area only streets and busy places count, and foot posts
   never exceed what the crowd needs.
+- **Several sites in one plan**: draw as many event areas as the event has. Each is planned
+  on its own, with its own crowd (typed in, or its share of the event's), density, reach
+  and line in the breakdown.
 - **Station standby as backup**: no response team or relief officers on the detail when
   the station is close. A flat crowd ratio is shown for comparison, not used as a headcount.
 - **Places around the event** from OpenStreetMap (bars, venues, attractions, transit,

@@ -226,3 +226,72 @@ def test_calendar():
     s = {"custom_dates": [{"date": "06-12", "name": "Homecoming", "factor": 1.3}],
          "high_activity_day_factor": 1.25, "holiday_factor": 1.1}
     assert day_factor(date(2027, 6, 12), s)[0]["label"] == "Homecoming"
+
+
+# ---------------------------------------------------------------- several event areas
+WEST = [(-300, -100), (-60, -100), (-60, 100), (-300, 100)]
+EAST = [(250, -120), (500, -120), (500, 120), (250, 120)]
+FESTIVAL = {**JULY4, "event_type": "festival", "expected_attendance": 3000}
+
+
+def area_posts(result, index):
+    return [p for p in result["posts"] if p["zone"] == f"area:{index}"]
+
+
+def test_every_area_gets_its_own_posts_and_line(settings, ctx):
+    r = run(fc(area(WEST, name="Festival grounds"), area(EAST, name="Fireworks lawn")), FESTIVAL, settings, ctx)
+    lines = {b["label"]: b for b in r["breakdown"]}
+    assert "Foot posts: Festival grounds" in lines and "Foot posts: Fireworks lawn" in lines
+    assert area_posts(r, 0) and area_posts(r, 1)
+    zones = {z["name"]: z["crowd"] for z in r["crowd"]["zones"]}
+    assert abs(sum(zones.values()) - 3000) <= 1                 # the event's crowd, shared by standing room
+    assert sum(b["count"] for b in r["breakdown"]) == r["summary"]["on_duty"]
+
+
+def test_each_area_can_have_its_own_crowd(settings, ctx):
+    small = area(WEST, name="Craft market", crowd=300)
+    big = area(EAST, name="Fireworks lawn", crowd=6000)
+    r = run(fc(small, big), {**FESTIVAL, "expected_attendance": None}, settings, ctx)
+    a = {x["name"]: x for x in r["coverage"]["areas"]}
+    assert a["Craft market"]["crowd"] == 300 and a["Fireworks lawn"]["crowd"] == 6000
+    assert a["Craft market"]["budget"] < a["Fireworks lawn"]["budget"]
+    assert len(area_posts(r, 0)) <= a["Craft market"]["budget"]
+    assert r["crowd"]["source"] == "area figures"
+
+
+def test_area_figures_above_the_event_total_are_flagged(settings, ctx):
+    r = run(fc(area(WEST, name="A", crowd=4000), area(EAST, name="B")), FESTIVAL, settings, ctx)
+    assert r["crowd"]["attendance"] == 4000
+    assert any("add up to 4,000" in w for w in r["warnings"])
+
+
+def test_an_area_with_no_crowd_is_listed_with_no_posts(settings, ctx):
+    r = run(fc(area(WEST, name="Staging lot", crowd=0), area(EAST, name="Lawn")), FESTIVAL, settings, ctx)
+    line = next(b for b in r["breakdown"] if b["label"] == "Foot posts: Staging lot")
+    assert line["count"] == 0 and "no crowd expected" in line["detail"]
+    assert area_posts(r, 0) == []
+
+
+def test_overlapping_areas_are_not_counted_twice(settings, ctx):
+    one = area([(-300, -100), (0, -100), (0, 100), (-300, 100)], name="One")
+    two = area([(-150, -100), (150, -100), (150, 100), (-150, 100)], name="Two")
+    r = run(fc(one, two), FESTIVAL, settings, ctx)
+    both = run(fc(area([(-300, -100), (150, -100), (150, 100), (-300, 100)], name="Both")), FESTIVAL, settings, ctx)
+    assert abs(sum(z["standing_m2"] for z in r["crowd"]["zones"]) - both["crowd"]["standing_area_m2"]) < 50
+
+
+def test_no_closure_between_two_closed_areas(settings, ctx):
+    a = area(WEST, name="Block A", close_roads=True)
+    b = area([(-60, -100), (180, -100), (180, 100), (-60, 100)], name="Block B", close_roads=True)
+    r = run(fc(a, b), FESTIVAL, settings, ctx)
+    names = [p["name"] for p in by_type(r, "traffic") + by_type(r, "barricade")]
+    assert "Main Street — west edge of Block A" in names and "Main Street — east edge of Block B" in names
+    assert not any("east edge of Block A" in n and n.startswith("Main Street") for n in names)
+
+
+def test_route_and_area_share_the_crowd(settings, ctx):
+    lawn = area([(200, 60), (420, 60), (420, 240), (200, 240)], name="Church Park lawn", crowd=1500)
+    r = run(fc(route(PARADE_ROUTE), lawn), JULY4, settings, ctx)
+    zones = {z["name"]: z["crowd"] for z in r["crowd"]["zones"]}
+    assert zones == {"Route": 1500, "Church Park lawn": 1500}
+    assert any(b["label"] == "Foot posts: Church Park lawn" for b in r["breakdown"])

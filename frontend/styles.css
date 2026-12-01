@@ -80,7 +80,7 @@ textarea { resize: vertical; }
 .feature-head button { min-height: 34px; padding: 0 8px; font-size: 13px; }
 .feature-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .feature-row label { display: flex; align-items: center; gap: 6px; }
-.feature-row input[type=number] { width: 80px; min-height: 34px; }
+.feature-row input[type=number] { width: 84px; min-height: 34px; }
 .feature-row select { width: auto; min-height: 34px; }
 .feature-row input[type=checkbox], .check input { width: 18px; min-height: 18px; height: 18px; }
 
@@ -170,6 +170,7 @@ table.breakdown tr.total td { border-bottom: 0; border-top: 2px solid var(--navy
 .pin.diamond { border-radius: 3px; transform: rotate(45deg); }
 .pin.diamond > span { transform: rotate(-45deg); }
 .pin.planner { box-shadow: 0 0 0 3px #f2c14e, 0 1px 4px rgba(0,0,0,.45); }
+.drawing .leaflet-marker-icon.passive { pointer-events: none; }
 .pdot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
 .pdot.off { background: #fff !important; box-shadow: 0 0 0 1px #888; opacity: .6; }
 .leaflet-popup-content { font-size: 13px; line-height: 1.45; }

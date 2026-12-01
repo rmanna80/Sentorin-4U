@@ -32,6 +32,11 @@ reach of the station (2.5 km by default).
   either side of the centre line) and the space around **busy places**. Yards, fields,
   parking lots behind buildings and water do not. If you draw most of a town, Detail says
   so and still plans only for where people gather.
+- **Several areas** (a festival ground, a fireworks lawn, a craft market) are each planned
+  on their own and each gets its own line in the breakdown. Give an area its own expected
+  crowd in its card ("Crowd here"); areas without one share the event's crowd by how much
+  standing room each has. Ground where two areas overlap counts once, and a road between
+  two areas that both close their roads gets no closure, since it is inside the event.
 - **Places nearby** come from OpenStreetMap: bars, pubs and nightclubs, liquor stores,
   stadiums and theatres, tourist attractions and landmarks, train and bus stations,
   parks, schools, markets, places of worship, restaurants, hotels. Hospitals are listed
@@ -70,8 +75,11 @@ This is where Detail lowers the number. Each officer watches about **80 m** (the
   preferred spots because an officer there sees two ways. It solves this exactly with a
   mixed-integer program (SciPy's HiGHS solver) when it can finish within a few seconds,
   and says **"proven fewest"** when it did.
-- **In an event area**, foot posts go where each one reaches the most people and busy
-  places, and there are **never more than the crowd needs** (crowd ÷ 500 × risk factor).
+- **In each event area**, foot posts go where each one reaches the most people and busy
+  places, and there are **never more than that area's crowd needs** (its crowd ÷ 500 ×
+  risk factor, at least 1 when people are expected). Each area also gets its own reach from
+  its own density, so a packed fireworks lawn gets officers closer together than a quiet
+  market.
   The plan says how many it would take to cover every street, so the commander can see
   what the cap saved. If the crowd fills the area, fewer posts than the cap may be enough.
 

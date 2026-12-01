@@ -132,6 +132,8 @@
   map.on("moveend", () => store.set("view", { center: map.getCenter(), zoom: map.getZoom() }));
 
   window.detailMap = map; // used by the browser smoke test
+  // While drawing or picking a spot, markers (places, results, the station) let clicks through to the map.
+  function setPicking(on) { map.getContainer().classList.toggle("drawing", on); }
   const drawn = L.featureGroup().addTo(map);
   const placesLayer = L.layerGroup().addTo(map);
   const resultLayer = L.layerGroup().addTo(map);
@@ -139,10 +141,10 @@
   map.pm.setGlobalOptions({ layerGroup: drawn, snappable: true, snapDistance: 12 });
   map.pm.setLang("en");
 
-  function pinIcon(type, text, { planner = false, size = 26 } = {}) {
+  function pinIcon(type, text, { planner = false, size = 26, passive = false } = {}) {
     const st = TYPE_STYLE[type] || TYPE_STYLE.fixed;
     return L.divIcon({
-      className: "",
+      className: passive ? "passive" : "",
       html: `<div class="pin ${st.shape} ${planner ? "planner" : ""}" style="width:${size}px;height:${size}px;background:${st.color}"><span>${esc(text)}</span></div>`,
       iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2],
     });
@@ -183,6 +185,7 @@
 
   function updateToolUI() {
     $$(".tool").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.tool));
+    setPicking(["area", "route", "post", "hotspot"].includes(state.tool));
     const hint = $("#toolHint");
     hint.hidden = !state.tool;
     hint.textContent = state.tool ? HINTS[state.tool] + " (Esc to stop)" : "";
@@ -250,6 +253,10 @@
   function renderFeatures() {
     const list = $("#featureList");
     const layers = drawn.getLayers().filter((l) => l.feature);
+    for (const l of layers) {                       // name each area and route on the map
+      const p = l.feature.properties;
+      if ((p.kind === "area" || p.kind === "route") && !l.getTooltip()) l.bindTooltip(esc(p.name || KIND_LABEL[p.kind]), { sticky: true });
+    }
     if (!layers.length) {
       list.innerHTML = '<p class="muted">Nothing drawn yet. Find the town with the search box on the map, then pick a tool.</p>';
       return;
@@ -258,7 +265,8 @@
       const p = l.feature.properties;
       let extra = "";
       if (p.kind === "area") {
-        extra = `<label><input type="checkbox" data-prop="close_roads" ${p.close_roads ? "checked" : ""}> Close roads into this area</label>`;
+        extra = `<label>Crowd here <input type="number" min="0" step="50" data-prop="crowd" value="${esc(p.crowd ?? "")}" placeholder="share" title="Expected people in this area. Blank: its share of the event's crowd"></label>
+          <label><input type="checkbox" data-prop="close_roads" ${p.close_roads ? "checked" : ""}> Close roads into this area</label>`;
       } else if (p.kind === "route") {
         const len = routeLength(l);
         extra = `<span class="muted">${fmt(Math.round(len))} m</span>
@@ -300,7 +308,8 @@
     if (!layer) return;
     const p = layer.feature.properties;
     let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
-    if (["officers", "weight", "spectator_depth_m"].includes(prop)) v = v === "" ? null : Number(v);
+    if (["officers", "weight", "spectator_depth_m", "crowd"].includes(prop)) v = v === "" ? null : Number(v);
+    if (prop === "name" && layer.getTooltip()) layer.setTooltipContent(esc(v || KIND_LABEL[p.kind]));
     p[prop] = v;
     if (layer.setIcon && (prop === "officers" || prop === "post_type")) layer.setIcon(drawnIcon(p));
     changed({ places: false });
@@ -422,7 +431,7 @@
       const off = state.excluded.has(p.id);
       L.marker([p.lat, p.lng], {
         pmIgnore: true, interactive: true,
-        icon: L.divIcon({ className: "", html: `<div class="pdot ${off ? "off" : ""} ${p.source === "department" ? "dept" : ""}" style="background:${PLACE_COLOR[p.category] || "#888"}"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] }),
+        icon: L.divIcon({ className: "passive", html: `<div class="pdot ${off ? "off" : ""} ${p.source === "department" ? "dept" : ""}" style="background:${PLACE_COLOR[p.category] || "#888"}"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] }),
       }).bindTooltip(`${esc(p.name || "(no name)")} — ${esc(p.label)}${p.source === "department" ? (p.replaces ? " (corrected by the department)" : " (added by the department)") : ""}${off ? " (switched off for this plan)" : ""}`)
         .on("click", () => openPlaceEditor({ place: p })).addTo(placesLayer);
     }
@@ -469,8 +478,9 @@
     const hint = $("#toolHint");
     hint.hidden = false;
     hint.textContent = "Click where the place is (Esc to stop).";
-    const cancel = (ev) => { if (ev.key === "Escape") { hint.hidden = true; map.off("click", pick); document.removeEventListener("keydown", cancel); } };
-    const pick = (ev) => { hint.hidden = true; document.removeEventListener("keydown", cancel); openPlaceEditor({ latlng: ev.latlng }); };
+    setPicking(true);
+    const cancel = (ev) => { if (ev.key === "Escape") { hint.hidden = true; setPicking(false); map.off("click", pick); document.removeEventListener("keydown", cancel); } };
+    const pick = (ev) => { hint.hidden = true; setPicking(false); document.removeEventListener("keydown", cancel); openPlaceEditor({ latlng: ev.latlng }); };
     map.once("click", pick);
     document.addEventListener("keydown", cancel);
   });
@@ -583,6 +593,7 @@
       <table class="breakdown"><tbody>${rows}<tr class="total"><td>Total on duty</td><td class="n">${s.on_duty}</td></tr></tbody></table>
       <div class="sub">Crowd</div>
       <p class="facts">${fmt(c.attendance)} expected (${c.source}) · ${esc(c.density_level)} crowd · ${c.people_per_m2} people/m² of ${fmt(c.standing_area_m2)} m² standing room${c.route_length_m ? ` · ${fmt(c.route_length_m)} m of route` : ""}.
+        ${(c.zones || []).length > 1 ? `By place: ${c.zones.map((z) => `${esc(z.name)} ${fmt(z.crowd)} (${esc(z.density_level)}${z.given ? ", own figure" : ""})`).join(" · ")}.` : ""}
         Each officer watches about ${r.coverage.radius_m} m${r.coverage.risk_reach < 0.999 ? " (closer together because of the risk factors)" : ""}.</p>
       <div class="sub">Risk factors</div>
       <p class="facts" style="margin-bottom:6px">They bring officers closer together${r.coverage.area ? " and set how many foot posts an event area gets" : ""}. For comparison, a flat 1 officer per ${fmt(base || 500)} people would call for ${fmt(c.ratio_reference)}.</p>
@@ -603,7 +614,7 @@
     r.posts.forEach((p, i) => {
       const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
       const label = p.type === "barricade" ? "B" : p.officers;
-      const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner" }), pmIgnore: true, zIndexOffset: 500 })
+      const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner", passive: true }), pmIgnore: true, zIndexOffset: 500 })
         .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`
           + (p.source !== "planner" && p.officers > 0 ? `<br><button type="button" class="small keep" data-keep="${i}">Keep as my post</button>` : ""));
       m.addTo(resultLayer);
@@ -936,8 +947,10 @@
     const hint = $("#toolHint");
     hint.hidden = false;
     hint.textContent = "Click the police station on the map.";
+    setPicking(true);
     map.once("click", (e) => {
       hint.hidden = true;
+      setPicking(false);
       const f = $("#settingsForm");
       f.elements.station_lat.value = e.latlng.lat.toFixed(6);
       f.elements.station_lng.value = e.latlng.lng.toFixed(6);
@@ -951,7 +964,7 @@
     if (settings.station_lat == null || settings.station_lng == null) return;
     L.marker([settings.station_lat, settings.station_lng], {
       pmIgnore: true, zIndexOffset: 400,
-      icon: L.divIcon({ className: "", html: '<div class="pin square station" style="width:30px;height:30px"><span>PD</span></div>', iconSize: [30, 30], iconAnchor: [15, 15] }),
+      icon: L.divIcon({ className: "passive", html: '<div class="pin square station" style="width:30px;height:30px"><span>PD</span></div>', iconSize: [30, 30], iconAnchor: [15, 15] }),
     }).bindTooltip(`${esc(settings.station_name || "Police station")}: standby backs up the detail`).addTo(stationLayer);
   }
 

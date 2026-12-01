@@ -356,9 +356,6 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         if routes else None
     drawn = unary_union([g for g in (area_union, route_zone) if g is not None])
     route_len = sum(line.length for _, line, _ in routes)
-    if area_union is not None and area_union.area > 1_000_000:
-        warnings.append(f"The event area is {area_union.area / 1e6:.1f} km², most of a town. Officers are placed "
-                        "where people gather; draw only the streets and spaces the event uses for a tighter plan.")
 
     # --- roads
     osm_ok = bool(ctx and ctx.get("available", True) and ctx.get("venues") is not None)
@@ -399,62 +396,124 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
     active_bars = sum(1 for p in places if p["category"] == "bar" and p["share"] >= 0.99)
     hospitals = [p for p in places if p["category"] == "hospital"]
 
-    # --- the ground people use inside event areas: streets and busy places, not yards and fields
-    area_ground, streets_only = None, False
-    if area_union is not None:
-        area_ground = area_union.difference(route_zone) if route_zone is not None else area_union
-        if s["area_streets_only"] and roads_m:
-            near = [line for _, line in roads_m if line.intersects(area_ground)]
-            busy = [Point(p["x"], p["y"]).buffer(60) for p in places if p["weight"] >= 1.0]
-            if near:
-                walk = shapely.union_all(np.array(shapely.buffer(np.array(near, dtype=object),
-                                                                 s["street_watch_m"]).tolist() + busy, dtype=object))
-                area_ground = area_ground.intersection(walk)
-                streets_only = True
-        if area_ground.is_empty:
-            area_ground = None
+    # --- each event area: the ground people use (streets and busy places, not yards and fields),
+    # its own crowd, density and reach. Areas are planned one by one so none is left without officers.
+    walk = None
+    if area_union is not None and s["area_streets_only"] and roads_m:
+        near = [line for _, line in roads_m if line.intersects(area_union)]
+        busy = [Point(p["x"], p["y"]).buffer(60) for p in places if p["weight"] >= 1.0]
+        if near:
+            walk = shapely.union_all(np.array(shapely.buffer(np.array(near, dtype=object),
+                                                             s["street_watch_m"]).tolist() + busy, dtype=object))
+    streets_only = walk is not None
+    zones: list[dict] = []
+    taken = route_zone                    # ground already planned for: the route, then earlier areas
+    seen_names: dict[str, int] = {}
+    for i, (f, poly) in enumerate(areas):
+        ground = poly.difference(taken) if taken is not None else poly
+        taken = poly if taken is None else taken.union(poly)
+        if walk is not None:
+            ground = ground.intersection(walk)
+        name = (f["properties"].get("name") or "Event area").strip()[:60] or "Event area"
+        seen_names[name] = seen_names.get(name, 0) + 1
+        if seen_names[name] > 1:
+            name = f"{name} {seen_names[name]}"
+        given = f["properties"].get("crowd")
+        given = None if given in (None, "") else max(0.0, float(given))
+        standing = 0.0 if ground.is_empty else (ground.area if streets_only else ground.area * s["area_usable_share"])
+        zones.append({"index": i, "name": name, "ground": None if ground.is_empty else ground,
+                      "standing": standing, "given": given, "poly_m2": poly.area})
+        if poly.area > 1_000_000:
+            warnings.append(f"{name} is {poly.area / 1e6:.1f} km², most of a town. Officers are placed where "
+                            "people gather; draw only the streets and spaces the event uses for a tighter plan.")
+    area_ground = unary_union([z["ground"] for z in zones if z["ground"] is not None]) if zones else None
+    if area_ground is not None and area_ground.is_empty:
+        area_ground = None
     coverage_area = unary_union([g for g in (route_zone, area_ground) if g is not None])
     if coverage_area.is_empty:
         coverage_area = drawn
-    area_standing = 0.0 if area_ground is None else \
-        (area_ground.area if streets_only else area_ground.area * s["area_usable_share"])
+    area_standing = sum(z["standing"] for z in zones)
     route_standing = 0.0 if spectator is None else \
         (spectator.difference(area_union).area if area_union is not None else spectator.area)
     crowd_area = area_standing + route_standing
 
-    # --- crowd
+    # --- crowd: the event's figure, the areas' own figures, or an estimate; then shared out
     density_level = event.get("crowd_density") or "moderate"
     entered = event.get("expected_attendance")
-    if attendance_override is not None:
-        attendance = float(attendance_override)
-        source = "scenario"
-    elif entered:
+    given_total = sum(z["given"] for z in zones if z["given"] is not None)
+    open_standing = sum(z["standing"] for z in zones if z["given"] is None) + route_standing
+    if entered:
         attendance = float(entered)
         source = "entered"
+        if given_total > attendance:
+            warnings.append(f"The areas' own crowd figures add up to {given_total:,.0f}, more than the event's "
+                            f"{attendance:,.0f}; the plan uses {given_total:,.0f}.")
+            attendance = given_total
+        rest = attendance - given_total
+
+        def share(standing):
+            return rest * standing / open_standing if open_standing > 0 else 0.0
     else:
-        estimate_cap = 50_000.0
-        attendance = (min(area_standing, estimate_cap) + route_standing) * DENSITY.get(density_level, 1.0)
-        source = "estimated"
-        warnings.append("Attendance is estimated from the drawing and crowd density. Enter the expected crowd "
-                        "if you have it (permit, ticket count, last year's figure).")
-    if (event.get("weather") == "rain") and source != "scenario":
-        attendance *= s["rain_attendance_share"]
+        def share(standing):
+            return min(standing, 50_000.0) * DENSITY.get(density_level, 1.0)
+    for z in zones:
+        z["crowd"] = z["given"] if z["given"] is not None else share(z["standing"])
+    route_crowd = share(route_standing) if routes else 0.0
+    if not entered:
+        attendance = sum(z["crowd"] for z in zones) + route_crowd
+        estimated_any = bool(routes) or any(z["given"] is None for z in zones)
+        source = "estimated" if estimated_any else "area figures"
+        if estimated_any:
+            warnings.append("Attendance is estimated from the drawing and crowd density. Enter the expected crowd "
+                            "(or each area's own) if you have it: permit, ticket count, last year's figure.")
+    scale = 1.0
+    if attendance_override is not None:
+        scale = float(attendance_override) / attendance if attendance > 0 else 0.0
+        source = "scenario"
+    elif event.get("weather") == "rain":
+        scale = s["rain_attendance_share"]
+    attendance *= scale
+    route_crowd *= scale
+    for z in zones:
+        z["crowd"] *= scale
+    known = source in ("entered", "scenario", "area figures")
+
+    def level_for(crowd, standing, crowd_known):
+        if not crowd_known or standing <= 0:
+            return density_level
+        d = crowd / standing
+        return "light" if d < 0.75 else ("moderate" if d < 1.5 else "dense")
+
+    def crowd_warning(crowd, standing, where):
+        d = crowd / standing if standing > 0 else 0.0
+        if d >= 4.0:
+            warnings.append(f"About {d:.1f} people per square metre {where}: very dense. Check the drawing "
+                            "(it may be too small) and the crowd safety plan.")
+        elif d >= 2.0:
+            warnings.append(f"About {d:.1f} people per square metre {where}: a dense crowd. Plan crowd-safety measures.")
+
     implied = attendance / crowd_area if crowd_area > 0 else 0.0
-    if source in ("entered", "scenario") and crowd_area > 0:
-        density_level = "light" if implied < 0.75 else ("moderate" if implied < 1.5 else "dense")
-    if implied >= 4.0:
-        warnings.append(f"About {implied:.1f} people per square metre in the standing space drawn: very dense. "
-                        "Check the area (it may be too small) and the crowd safety plan.")
-    elif implied >= 2.0:
-        warnings.append(f"About {implied:.1f} people per square metre: a dense crowd. Plan crowd-safety measures.")
-    area_crowd = attendance * area_standing / crowd_area if crowd_area > 0 else 0.0
+    route_level = level_for(route_crowd, route_standing, known)
+    if routes:
+        crowd_warning(route_crowd, route_standing, "along the route" if zones else "in the standing space drawn")
+    for z in zones:
+        z["level"] = level_for(z["crowd"], z["standing"], known or z["given"] is not None)
+        crowd_warning(z["crowd"], z["standing"], f"in {z['name']}")
+    density_level = level_for(attendance, crowd_area, known)
+    area_crowd = sum(z["crowd"] for z in zones)
 
     factors, factor, capped = crowd_factors(event, s, times, active_bars)
     if capped:
         warnings.append(f"Factors multiply to more than the cap of {s['multiplier_cap']}; the cap is used. "
                         "An event this demanding needs a commander's own assessment.")
     risk_reach = min(1.15, max(0.7, factor ** -0.5)) if s["risk_shrinks_reach"] else 1.0
-    radius = s["foot_post_radius_m"] * RADIUS_FACTOR.get(density_level, 1.0) * risk_reach
+
+    def reach(level):
+        return s["foot_post_radius_m"] * RADIUS_FACTOR.get(level, 1.0) * risk_reach
+
+    radius = reach(route_level if routes else density_level)
+    for z in zones:
+        z["radius"] = reach(z["level"])
 
     posts: list[Post] = []
     for f in feats["post"]:
@@ -476,10 +535,12 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         traffic_hits += [{**h, "why": "route"} for h in hits]
         route_streets += own
     route_names = {n for n, _ in route_streets}
-    for f, poly in areas:
-        if f["properties"].get("close_roads"):
-            traffic_hits += [{**h, "why": "closure"}
-                             for h in area_closures(poly, roads_m, f["properties"].get("name") or "")]
+    closed_areas = [(f, poly) for f, poly in areas if f["properties"].get("close_roads")]
+    inside_closed = unary_union([poly for _, poly in closed_areas]).buffer(-3) if closed_areas else None
+    for f, poly in closed_areas:
+        for h in area_closures(poly, roads_m, f["properties"].get("name") or ""):
+            if not inside_closed.contains(h["pt"]):   # a road between two closed areas stays inside the event
+                traffic_hits.append({**h, "why": "closure"})
     for i, g in enumerate(merge_points(traffic_hits, CROSSING_MERGE_M)):
         pt = MultiPoint([h["pt"] for h in g]).centroid
         if any(pt.distance(m) <= MANUAL_OVERRIDE_M for m in manual_pts):
@@ -558,7 +619,7 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
 
     # --- coverage: the fewest foot posts, placed where one officer watches the most
     spacing_d = max(12.0, radius / 3)
-    spacing_c = max(15.0, radius / 2)
+    spacing_c = max(15.0, min([radius] + [z["radius"] for z in zones]) / 2)
     empty = np.zeros((0, 2))
 
     def weights(pts: np.ndarray) -> np.ndarray:
@@ -606,26 +667,43 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         cover_r = {"chosen": [], "method": "none", "optimal": True, "covered": 1.0}
     route_chosen = list(cover_r["chosen"])
 
-    area_info, area_chosen = None, []
-    if area_ground is not None:
-        area_dem = grid_points(area_ground, spacing_d, 6000)
-        if len(area_dem):
-            w_a = weights(area_dem)
-            pre_a = watched(area_dem, fixed_spots + [(cand[c, 0], cand[c, 1], radius) for c in route_chosen])
-            budget = max(1, math.ceil(area_crowd * factor / s["attendees_per_officer"])) if area_crowd > 0 else 1
-            quick = solve_cover(cand, area_dem, w_a, pre_a, radius, s["coverage_target"], False, 0)
-            if len(quick["chosen"]) > budget:
-                res_a, capped_area = max_cover(cand, area_dem, w_a, pre_a, radius, budget), True
-            else:
-                res_a = solve_cover(cand, area_dem, w_a, pre_a, radius, s["coverage_target"], use_solver,
-                                    solver_seconds) if len(quick["chosen"]) > 1 else quick
-                capped_area = False
-            area_chosen = [c for c in res_a["chosen"] if c not in route_chosen]
-            area_info = {"posts": len(area_chosen), "covered_share": round(res_a["covered"], 3),
-                         "budget": budget, "capped": capped_area, "uncapped_posts": len(quick["chosen"]),
-                         "crowd": round(area_crowd), "method": res_a["method"],
-                         "optimal": bool(res_a.get("optimal")), "ground_m2": round(area_ground.area),
-                         "streets_only": streets_only}
+    # Each event area in turn: its own reach, and foot posts capped at what its own crowd needs.
+    # Ground the route's posts (or an earlier area's) already watch counts as covered.
+    area_info: list[dict] = []
+    area_chosen: list[tuple[int, int]] = []          # (candidate, area index)
+    spots = fixed_spots + [(cand[c, 0], cand[c, 1], radius) for c in route_chosen]
+    for z in zones:
+        info = {"name": z["name"], "posts": 0, "crowd": round(z["crowd"]), "given": z["given"] is not None,
+                "density_level": z["level"], "radius_m": round(z["radius"]), "budget": 0, "capped": False,
+                "uncapped_posts": 0, "covered_share": 1.0, "method": "none", "optimal": True,
+                "ground_m2": round(z["ground"].area) if z["ground"] is not None else 0,
+                "streets_only": streets_only, "note": None}
+        area_info.append(info)
+        dem = grid_points(z["ground"], max(12.0, z["radius"] / 3), 4000) if z["ground"] is not None else empty
+        if not len(dem):
+            info["note"] = "no streets or busy places inside it to cover"
+            continue
+        if z["crowd"] <= 0:
+            info["note"] = "no crowd expected here"
+            continue
+        w_a = weights(dem)
+        pre_a = watched(dem, spots)
+        budget = max(1, math.ceil(z["crowd"] * factor / s["attendees_per_officer"]))
+        quick = solve_cover(cand, dem, w_a, pre_a, z["radius"], s["coverage_target"], False, 0)
+        if len(quick["chosen"]) > budget:
+            res, capped_area = max_cover(cand, dem, w_a, pre_a, z["radius"], budget), True
+        else:
+            res = solve_cover(cand, dem, w_a, pre_a, z["radius"], s["coverage_target"], use_solver,
+                              solver_seconds) if len(quick["chosen"]) > 1 else quick
+            capped_area = False
+        taken_c = set(route_chosen) | {c for c, _ in area_chosen}
+        new = [c for c in res["chosen"] if c not in taken_c]
+        area_chosen += [(c, z["index"]) for c in new]
+        spots += [(cand[c, 0], cand[c, 1], z["radius"]) for c in new]
+        info.update(posts=len(new), budget=budget, capped=capped_area, uncapped_posts=len(quick["chosen"]),
+                    covered_share=round(res["covered"], 3), method=res["method"], optimal=bool(res.get("optimal")))
+        if not new and not quick["chosen"]:
+            info["note"] = "already within reach of the posts nearby"
 
     def street_near(x, y) -> str:
         pt = Point(x, y)
@@ -637,23 +715,25 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                    default=(1e9, ""))
         return best[1] if best[0] <= 35 else ""
 
-    for n, c in enumerate(route_chosen + area_chosen, start=1):
+    chosen_all = [(c, None) for c in route_chosen] + area_chosen
+    for n, (c, zi) in enumerate(chosen_all, start=1):
         x, y = float(cand[c, 0]), float(cand[c, 1])
         street, place = street_near(x, y), place_near(x, y)
         label = f"Foot post {n}" + (f" — {street}" if street else "") + (f" near {place}" if place else "")
         wt = 1.0
         if scored:
             wt += float(sum(falloff(math.hypot(p["x"] - x, p["y"] - y)) * p["weight"] for p in scored))
-        near_b = [b.name.split(" at ")[-1] for b in barricades if math.hypot(b.x - x, b.y - y) <= radius]
-        if c in route_chosen:
-            why = f"Watches this stretch of the route within {radius:.0f} m"
-            if near_b:
-                why += f" and the barricade{'s' if len(near_b) > 1 else ''} at {', '.join(near_b[:3])}"
+        r = radius if zi is None else zones[zi]["radius"]
+        near_b = [b.name.split(" at ")[-1] for b in barricades if math.hypot(b.x - x, b.y - y) <= r]
+        if zi is None:
+            why = f"Watches this stretch of the route within {r:.0f} m"
         else:
-            why = f"Placed where one officer reaches the most people and busy places in the area ({radius:.0f} m)"
+            why = f"Placed where one officer reaches the most people and busy places in {zones[zi]['name']} ({r:.0f} m)"
+        if near_b:
+            why += f"; watches the barricade{'s' if len(near_b) > 1 else ''} at {', '.join(near_b[:3])}"
         posts.append(Post(id=f"foot:{n}", type="foot", name=label[:80], x=x, y=y,
-                          officers=s["officers_per_foot_post"], cover_r=radius, weight=wt, reason=why,
-                          meta={"zone": "route" if c in route_chosen else "area"}))
+                          officers=s["officers_per_foot_post"], cover_r=r, weight=wt, reason=why,
+                          meta={"zone": "route" if zi is None else f"area:{zi}"}))
 
     # --- people
     posted = sum(p.officers for p in posts)
@@ -724,7 +804,7 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         "hotspot": [p for p in posts if p.type == "hotspot"],
         "planner": [p for p in posts if p.source == "planner"],
         "foot_route": [p for p in posts if p.type == "foot" and p.meta.get("zone") == "route"],
-        "foot_area": [p for p in posts if p.type == "foot" and p.meta.get("zone") == "area"],
+        "foot_area": [p for p in posts if p.type == "foot" and str(p.meta.get("zone", "")).startswith("area:")],
     }
     breakdown = []
 
@@ -762,16 +842,20 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                  f"{plural(len(fr), 'post')} so {cover_r['covered'] * 100:.0f}% of the route"
                  + (" and every barricade" if barr and s["barricades_must_be_watched"] else "")
                  + f" is within {radius:.0f} m of an officer ({method})", always=True)
-    if area_info:
-        fa = groups["foot_area"]
-        if area_info["capped"]:
-            d = (f"{plural(len(fa), 'post')}, capped at what {area_info['crowd']:,} people need "
-                 f"(1 per {s['attendees_per_officer']} × {factor:.2f}) and placed where each reaches the most "
-                 f"people and busy places; covering all of it would take {area_info['uncapped_posts']}")
+    for zi, info in enumerate(area_info):          # one line per event area, so each is accounted for
+        fa = [p for p in posts if p.type == "foot" and p.meta.get("zone") == f"area:{zi}"]
+        who = f"{info['crowd']:,} people ({'its own figure' if info['given'] else 'share of the event'}), " \
+              f"{info['density_level']} crowd, reach {info['radius_m']} m"
+        if info["note"]:
+            d = f"No foot posts: {info['note']}. {who}"
+        elif info["capped"]:
+            d = (f"{plural(len(fa), 'post')}, capped at what its crowd needs (1 per {s['attendees_per_officer']} "
+                 f"× {factor:.2f} = {info['budget']}) and placed where each reaches the most people and busy "
+                 f"places; covering all of it would take {info['uncapped_posts']}. {who}")
         else:
-            d = (f"{plural(len(fa), 'post')} put {area_info['covered_share'] * 100:.0f}% of the area's "
-                 f"{'streets and busy places' if area_info['streets_only'] else 'ground'} within {radius:.0f} m")
-        add_line("foot_area", "Foot posts in the event area", sum(p.officers for p in fa), d, always=True)
+            d = (f"{plural(len(fa), 'post')} put {info['covered_share'] * 100:.0f}% of its "
+                 f"{'streets and busy places' if info['streets_only'] else 'ground'} within reach. {who}")
+        add_line(f"foot_area:{zi}", f"Foot posts: {info['name']}", sum(p.officers for p in fa), d, always=True)
     add_line("reinforce", "Crowd-size reinforcement", extra,
              f"Department minimum of 1 per {s['attendees_per_officer']}: the crowd needs {crowd_needed}, the posts "
              f"give {posted}" + (f"; {reserve} held in reserve" if reserve else ""))
@@ -799,15 +883,18 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                  "posts need.")
     else:
         first = (f"Placement decides this number: {posted} officers on posts cover the "
-                 + ("route, closures and busy spots" if routes else "busy parts of the area")
+                 + ("route, closures and busy spots" if routes else
+                    "busy parts of each area" if len(zones) > 1 else "busy parts of the area")
                  + (", and each barricaded side street is watched by an officer nearby" if barr else "")
                  + f". For comparison, a flat 1 officer per {s['attendees_per_officer']} people would call for "
                  f"{crowd_needed}.")
     explanation = [first]
-    if area_info and area_info["capped"]:
-        explanation.append(f"The event area is far bigger than {area_info['crowd']:,} people use, so its foot posts "
-                           f"are capped at {area_info['budget']} and placed where they reach the most people and "
-                           "places" + ("; standby at the station covers the rest." if backup else "."))
+    capped_areas = [a for a in area_info if a["capped"]]
+    if capped_areas:
+        names = ", ".join(a["name"] for a in capped_areas)
+        explanation.append(f"{names} {'is' if len(capped_areas) == 1 else 'are'} bigger than {'its crowd uses' if len(capped_areas) == 1 else 'their crowds use'}, "
+                           "so foot posts there are capped at what each crowd needs and placed where they reach the "
+                           "most people and places" + ("; standby at the station covers the rest." if backup else "."))
     if risk_reach < 0.999:
         explanation.append(f"Risk factors ({factor:.2f}) bring officers closer together: reach "
                            f"{radius:.0f} m instead of {radius / risk_reach:.0f} m.")
@@ -835,6 +922,7 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         out_posts.append({"id": p.id, "type": p.type, "name": p.name, "lat": lat, "lng": lng,
                           "officers": p.officers + p.extra, "base_officers": p.officers, "added": p.extra,
                           "reason": p.reason, "radius_m": round(p.cover_r), "source": p.source,
+                          "zone": p.meta.get("zone"),
                           "report": a.isoformat(), "release": b.isoformat()})
 
     summary = {
@@ -854,14 +942,19 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         "crowd": {"attendance": round(attendance), "source": source, "density_level": density_level,
                   "standing_area_m2": round(crowd_area), "coverage_area_m2": round(coverage_area.area),
                   "route_length_m": round(route_len), "people_per_m2": round(implied, 2),
-                  "ratio_reference": crowd_needed},
+                  "ratio_reference": crowd_needed,
+                  "zones": ([{"name": "Route", "crowd": round(route_crowd), "standing_m2": round(route_standing),
+                              "density_level": route_level}] if routes else [])
+                  + [{"name": z["name"], "crowd": round(z["crowd"]), "standing_m2": round(z["standing"]),
+                      "density_level": z["level"], "given": z["given"] is not None} for z in zones]},
         "coverage": {"radius_m": round(radius), "risk_reach": round(risk_reach, 3),
                      "method": cover_r["method"], "optimal": bool(cover_r.get("optimal")),
                      "lower_bound": cover_r.get("lower_bound"), "greedy_count": cover_r.get("greedy_count"),
                      "covered_share": round(cover_r["covered"] if routes or not area_info
-                                            else area_info["covered_share"], 3),
+                                            else min(a["covered_share"] for a in area_info), 3),
                      "target": s["coverage_target"],
-                     "foot_posts": len(groups["foot_route"]) + len(groups["foot_area"]), "area": area_info},
+                     "foot_posts": len(groups["foot_route"]) + len(groups["foot_area"]),
+                     "areas": area_info, "area": area_info[0] if area_info else None},
         "station": station,
         "posts": out_posts,
         "places": [{k: p[k] for k in ("id", "name", "category", "lat", "lng", "weight", "share", "source",
