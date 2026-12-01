@@ -1,7 +1,7 @@
 """Sentorin Detail web server: the planner screens, their API and the Muster connection.
 
     cd backend
-    uvicorn detail.main:app --reload --port 8100   (Muster's dev server uses 8000)
+    python -m uvicorn detail.main:app --reload --port 8100   (Muster's dev server uses 8000)
 """
 
 from __future__ import annotations

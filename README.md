@@ -54,7 +54,7 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 cd backend
-uvicorn detail.main:app --reload --port 8100
+python -m uvicorn detail.main:app --reload --port 8100
 ```
 
 Open <http://127.0.0.1:8100>. Plans are saved in `data\detail.db` (created on first run).
@@ -97,7 +97,7 @@ Two PowerShell windows, both in the repository folder with the virtual environme
 $env:DETAIL_MUSTER_API_KEY="dev-key"
 $env:DETAIL_MUSTER_WEBHOOK_URL="http://127.0.0.1:8090/webhook"
 $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
-cd backend; uvicorn detail.main:app --port 8100
+cd backend; python -m uvicorn detail.main:app --port 8100
 ```
 
 ```powershell

@@ -7,7 +7,7 @@ most of the slots from the overtime list, and reports the count back.
     $env:DETAIL_MUSTER_API_KEY="dev-key"
     $env:DETAIL_MUSTER_WEBHOOK_URL="http://127.0.0.1:8090/webhook"
     $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
-    cd backend; uvicorn detail.main:app --port 8100
+    cd backend; python -m uvicorn detail.main:app --port 8100
 
     # terminal 2 (pretend Muster)
     $env:DETAIL_URL="http://127.0.0.1:8100"; $env:DETAIL_MUSTER_API_KEY="dev-key"; $env:DETAIL_MUSTER_WEBHOOK_SECRET="dev-secret"
