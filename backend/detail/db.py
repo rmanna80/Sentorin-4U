@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS deliveries (
     created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS deliveries_plan ON deliveries (plan_id, created_at);
+-- The department's own places: ones OpenStreetMap is missing, and corrections to ones it has.
+-- A row with `replaces` set stands in for that map place (new name, kind or position);
+-- category 'closed' hides it everywhere.
+CREATE TABLE IF NOT EXISTS places (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    category    TEXT NOT NULL,
+    lat         REAL NOT NULL,
+    lng         REAL NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    replaces    TEXT UNIQUE,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
 """
 
 PLAN_JSON = ("data", "result", "approved_payload", "muster_fill", "after_action")
@@ -147,6 +161,42 @@ class Store:
         with self._conn() as c:
             rows = c.execute("SELECT id, name, after_action FROM plans WHERE after_action IS NOT NULL").fetchall()
         return [{"id": r["id"], "name": r["name"], **json.loads(r["after_action"])} for r in rows]
+
+    # ------------------------------------------------------------ the department's places
+    def list_places(self, bbox: tuple[float, float, float, float] | None = None) -> list[dict]:
+        q, args = "SELECT * FROM places", []
+        if bbox:
+            q += " WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?"
+            args = [bbox[0], bbox[2], bbox[1], bbox[3]]
+        with self._conn() as c:
+            return [dict(r) for r in c.execute(q + " ORDER BY name", args).fetchall()]
+
+    def get_place(self, place_id: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM places WHERE id = ?", (place_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_place(self, fields: dict, place_id: str | None = None) -> dict:
+        ts = now_iso()
+        with self._lock, self._conn() as c:
+            if place_id is None and fields.get("replaces"):
+                row = c.execute("SELECT id FROM places WHERE replaces = ?", (fields["replaces"],)).fetchone()
+                place_id = row["id"] if row else None      # one correction per map place
+            if place_id is None:
+                place_id = uuid.uuid4().hex[:12]
+                c.execute("INSERT INTO places (id, name, category, lat, lng, note, replaces, created_at, updated_at) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)",
+                          (place_id, fields["name"], fields["category"], fields["lat"], fields["lng"],
+                           fields.get("note") or "", fields.get("replaces"), ts, ts))
+            else:
+                c.execute("UPDATE places SET name = ?, category = ?, lat = ?, lng = ?, note = ?, updated_at = ? "
+                          "WHERE id = ?", (fields["name"], fields["category"], fields["lat"], fields["lng"],
+                                           fields.get("note") or "", ts, place_id))
+        return self.get_place(place_id)
+
+    def delete_place(self, place_id: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("DELETE FROM places WHERE id = ?", (place_id,))
 
     # ------------------------------------------------------------ cache
     def cache_get(self, key: str, max_age: float) -> dict | None:

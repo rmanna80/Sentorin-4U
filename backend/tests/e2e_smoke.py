@@ -117,6 +117,32 @@ def main() -> int:
             page.wait_for_timeout(300)
             page.screenshot(path=str(SHOTS / "1-calculated.png"))
 
+            # the department adds a pub OpenStreetMap is missing, and marks a bar closed
+            page.click("#btnAddPlace")
+            page.mouse.click(*px(41.40020, -74.33100))
+            page.wait_for_selector("#placeEditor form")
+            page.fill("#placeEditor input[name='name']", "Murphy's Pub")
+            page.select_option("#placeEditor select[name='category']", "bar")
+            page.click("#placeEditor button[type='submit']")
+            page.wait_for_function("document.querySelector('#placesList').textContent.includes(\"Murphy's Pub\")")
+            page.locator("#placesList li", has_text="Night Owl").locator("[data-edit]").click()
+            page.select_option("#placeEditor select[name='category']", "closed")
+            page.click("#placeEditor button[type='submit']")
+            page.wait_for_function("document.querySelector('#placesList .closed-list')?.textContent.includes('Night Owl')")
+            page.click("#btnCalc")
+            page.wait_for_function("!document.querySelector('#staleNote') || document.querySelector('#staleNote').hidden")
+            reasons = page.evaluate("[...document.querySelectorAll('#result .posts li')].map(li => li.textContent).join(' | ')")
+            print("after places edit:", page.inner_text("#result .big"), "on duty")
+            # keep a calculated foot post as the planner's own
+            page.locator("#result .posts li", has_text="Foot post").first.click()
+            page.wait_for_selector(".leaflet-popup-content .keep")
+            page.click(".leaflet-popup-content .keep")
+            page.wait_for_function("document.querySelectorAll('#featureList .feature').length === 3")
+            print("features after keep:", page.locator("#featureList .kind").all_inner_texts())
+            page.click("#btnCalc")
+            page.wait_for_function("document.querySelector('#staleNote').hidden")
+            page.screenshot(path=str(SHOTS / "1b-places.png"))
+
             page.fill("#planName", "July 4th parade 2027")
             page.click("#btnSave")
             try:
@@ -158,11 +184,18 @@ def main() -> int:
             page.wait_for_function("document.querySelector('#result').textContent.includes('Village PD')")
             print("backup:", [t for t in page.locator("#result table.breakdown tr").all_inner_texts() if "Backup" in t][0].replace("\n", " ")[:120])
 
+            page.click("#btnPlans")
+            page.wait_for_selector("#plansList [data-copy]")
+            page.click("#plansList [data-copy]")
+            page.wait_for_function("document.querySelector('#planName').value.endsWith('(copy)')")
+            assert page.inner_text("#statusChip").startswith("Draft")
+            print("copied:", page.input_value("#planName"))
+
             mobile = browser.new_page(viewport={"width": 390, "height": 844})
             mobile.route("**/*tile.openstreetmap.org/**", lambda r: r.fulfill(body=PNG, content_type="image/png"))
             mobile.on("pageerror", lambda e: errors.append(str(e)))
-            mobile.goto(page.url)
-            mobile.wait_for_selector("#result .big")
+            mobile.goto(page.url.split("#")[0] + "#plan-" + page.url.split("#plan-")[1].split("&")[0] if "#plan-" in page.url else page.url)
+            mobile.wait_for_selector("#featureList .feature")
             width = mobile.evaluate("document.documentElement.scrollWidth")
             assert width <= 390, f"page wider than phone: {width}"
             mobile.screenshot(path=str(SHOTS / "4-phone.png"), full_page=False)

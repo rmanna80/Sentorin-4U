@@ -92,7 +92,7 @@
   // ------------------------------------------------------------------ state
   const state = {
     planId: null, status: "draft", revision: 0, tool: null, places: [], excluded: new Set(),
-    result: null, stale: false, meta: null, plan: null, dirty: false,
+    result: null, stale: false, meta: null, plan: null, dirty: false, closedPlaces: [],
   };
 
   const TYPE_STYLE = {
@@ -191,6 +191,7 @@
   $$(".tool").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.tool) { stopTools(); state.tool = null; updateToolUI(); }
+    if (e.key === "Escape" && !$("#placeEditor").hidden) closePlaceEditor();
   });
 
   const DEFAULTS = {
@@ -382,11 +383,12 @@
     const fc = features();
     const hasShape = fc.features.some((f) => f.properties.kind === "area" || f.properties.kind === "route");
     const info = $("#placesInfo");
-    if (!hasShape) { state.places = []; renderPlaces(); info.textContent = "Draw an area or route to look up places."; state.placesBusy = false; return; }
+    if (!hasShape) { state.places = []; state.closedPlaces = []; renderPlaces(); info.textContent = "Draw an area or route to look up places."; state.placesBusy = false; return; }
     info.textContent = "Looking up places and roads…";
     try {
       const r = await loadPlaces(fc);
       state.places = r.venues;
+      state.closedPlaces = r.closed || [];
       const from = r.source === "fixture" ? "the test map" : String(r.source).includes("browser") ? "OpenStreetMap (fetched by this browser)" : "OpenStreetMap";
       info.textContent = `${r.venues.length} places and ${r.roads} road segments from ${from}. Only places near the drawing affect the plan.`;
       renderPlaces();
@@ -406,19 +408,23 @@
     placesLayer.clearLayers();
     const groups = {};
     for (const p of state.places) (groups[p.label] = groups[p.label] || []).push(p);
+    const tag = (p) => p.source !== "department" ? "" : p.replaces ? ' <span class="ptag">corrected</span>' : ' <span class="ptag">added</span>';
     $("#placesList").innerHTML = Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([label, items]) => {
       const color = PLACE_COLOR[items[0].category] || "#888";
-      return `<details class="place-group" ${["bar", "venue", "transit"].includes(items[0].category) ? "open" : ""}>
+      const open = ["bar", "venue", "transit"].includes(items[0].category) || items.some((p) => p.source === "department");
+      return `<details class="place-group" ${open ? "open" : ""}>
         <summary><span class="dot" style="background:${color}"></span>${esc(label)} <span class="muted">(${items.length})</span></summary>
-        <ul>${items.map((p) => `<li><label><input type="checkbox" data-place="${esc(p.id)}" ${state.excluded.has(p.id) ? "" : "checked"}>${esc(p.name || "(no name)")}</label></li>`).join("")}</ul>
+        <ul>${items.map((p) => `<li><label><input type="checkbox" data-place="${esc(p.id)}" ${state.excluded.has(p.id) ? "" : "checked"}>${esc(p.name || "(no name)")}${tag(p)}</label><button type="button" class="link" data-edit="${esc(p.id)}">Edit</button></li>`).join("")}</ul>
       </details>`;
-    }).join("");
+    }).join("") + (state.closedPlaces.length ? `<p class="muted closed-list">Marked closed: ${state.closedPlaces.map((c) =>
+      `${esc(c.name)} <button type="button" class="link" data-reopen="${esc(c.library_id)}">reopen</button>`).join(", ")}</p>` : "");
     for (const p of state.places) {
       const off = state.excluded.has(p.id);
       L.marker([p.lat, p.lng], {
         pmIgnore: true, interactive: true,
-        icon: L.divIcon({ className: "", html: `<div class="pdot ${off ? "off" : ""}" style="background:${PLACE_COLOR[p.category] || "#888"}"></div>`, iconSize: [10, 10], iconAnchor: [5, 5] }),
-      }).bindTooltip(`${esc(p.name || "(no name)")} — ${esc(p.label)}${off ? " (switched off)" : ""}`).addTo(placesLayer);
+        icon: L.divIcon({ className: "", html: `<div class="pdot ${off ? "off" : ""} ${p.source === "department" ? "dept" : ""}" style="background:${PLACE_COLOR[p.category] || "#888"}"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] }),
+      }).bindTooltip(`${esc(p.name || "(no name)")} — ${esc(p.label)}${p.source === "department" ? (p.replaces ? " (corrected by the department)" : " (added by the department)") : ""}${off ? " (switched off for this plan)" : ""}`)
+        .on("click", () => openPlaceEditor({ place: p })).addTo(placesLayer);
     }
   }
 
@@ -429,6 +435,90 @@
     renderPlaces();
     changed({ places: false });
   });
+  $("#placesList").addEventListener("click", async (e) => {
+    const edit = e.target.dataset.edit;
+    const reopen = e.target.dataset.reopen;
+    if (edit) openPlaceEditor({ place: state.places.find((p) => p.id === edit) });
+    if (reopen) {
+      try { await api(`/api/library/places/${reopen}`, { method: "DELETE" }); toast("Reopened: the map's place counts again."); placesChanged(); }
+      catch (err) { toast(err.message, true); }
+    }
+  });
+
+  // ------------------------------------------------------------------ the department's places
+  // A place OpenStreetMap is missing (a new bar, a venue, a building that draws crowds), or a fix to one it
+  // has (wrong name, a restaurant that is a bar at night, closed for good). Saved for the whole department:
+  // every plan after this one sees it.
+  let editorMarker = null;
+
+  function placesChanged() {
+    closePlaceEditor();
+    refreshPlaces();
+    if (state.result) { state.stale = true; $("#staleNote").hidden = false; }
+  }
+
+  function closePlaceEditor() {
+    $("#placeEditor").hidden = true;
+    $("#placeEditor").innerHTML = "";
+    if (editorMarker) { editorMarker.remove(); editorMarker = null; }
+  }
+
+  $("#btnAddPlace").addEventListener("click", () => {
+    stopTools(); state.tool = null; updateToolUI();
+    closePlaceEditor();
+    const hint = $("#toolHint");
+    hint.hidden = false;
+    hint.textContent = "Click where the place is (Esc to stop).";
+    const cancel = (ev) => { if (ev.key === "Escape") { hint.hidden = true; map.off("click", pick); document.removeEventListener("keydown", cancel); } };
+    const pick = (ev) => { hint.hidden = true; document.removeEventListener("keydown", cancel); openPlaceEditor({ latlng: ev.latlng }); };
+    map.once("click", pick);
+    document.addEventListener("keydown", cancel);
+  });
+
+  function openPlaceEditor({ place = null, latlng = null }) {
+    closePlaceEditor();
+    const own = place && place.source === "department";
+    const fromMap = place && !own;
+    const correction = own && place.replaces;
+    const pos = latlng || L.latLng(place.lat, place.lng);
+    const kinds = (state.meta && state.meta.place_kinds) || [];
+    const current = place ? place.category : "bar";
+    const box = $("#placeEditor");
+    box.innerHTML = `<form class="place-form" autocomplete="off">
+      <b>${place ? (fromMap ? "Correct this map place" : correction ? "Edit your correction" : "Edit your place") : "Add a missing place"}</b>
+      <p class="muted">${fromMap ? "From OpenStreetMap. Your fix is saved for every plan." : "Saved for the whole department: every plan sees it."} Drag the marker to move it.</p>
+      <label>Name<input name="name" maxlength="80" required value="${esc(place ? place.name : "")}" placeholder="e.g. Murphy's Pub"></label>
+      <label>What it is<select name="category">${kinds.map((k) => `<option value="${k.value}" ${k.value === current ? "selected" : ""}>${esc(k.label)}</option>`).join("")}
+        ${fromMap || correction ? `<option value="closed">Closed for good: ignore it</option>` : ""}</select></label>
+      <label>Note<input name="note" maxlength="300" value="${esc(place && place.note || "")}" placeholder="optional: busy on game nights"></label>
+      <div class="row"><button type="submit" class="small">Save</button><button type="button" class="ghost small" data-act="cancel">Cancel</button>
+        ${own ? `<button type="button" class="danger small" data-act="delete">${correction ? "Undo correction" : "Delete place"}</button>` : ""}</div>
+    </form>`;
+    box.hidden = false;
+    editorMarker = L.marker(pos, { draggable: true, pmIgnore: true, zIndexOffset: 1000,
+      icon: L.divIcon({ className: "", html: '<div class="pin diamond planner" style="width:22px;height:22px;background:#c8371e"><span>+</span></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(map);
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    const form = box.querySelector("form");
+    form.elements.name.focus();
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ll = editorMarker.getLatLng();
+      const body = { name: form.elements.name.value.trim(), category: form.elements.category.value,
+        lat: Number(ll.lat.toFixed(6)), lng: Number(ll.lng.toFixed(6)), note: form.elements.note.value.trim(),
+        replaces: fromMap ? place.id : (correction ? place.replaces : null) };
+      try {
+        if (own) await api(`/api/library/places/${place.library_id}`, { method: "PUT", body });
+        else await api("/api/library/places", { body });
+        toast(body.category === "closed" ? `${body.name} is marked closed for every plan.` : `${body.name} saved for every plan.`);
+        placesChanged();
+      } catch (err) { toast(err.message, true); }
+    });
+    box.querySelector('[data-act="cancel"]').addEventListener("click", closePlaceEditor);
+    box.querySelector('[data-act="delete"]')?.addEventListener("click", async () => {
+      try { await api(`/api/library/places/${place.library_id}`, { method: "DELETE" }); toast(correction ? "Correction undone." : "Place deleted."); placesChanged(); }
+      catch (err) { toast(err.message, true); }
+    });
+  }
 
   // ------------------------------------------------------------------ change tracking
   function changed({ places }) {
@@ -510,11 +600,12 @@
     $("#btnPrint").addEventListener("click", () => window.print());
 
     const markers = [];
-    r.posts.forEach((p) => {
+    r.posts.forEach((p, i) => {
       const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
       const label = p.type === "barricade" ? "B" : p.officers;
       const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner" }), pmIgnore: true, zIndexOffset: 500 })
-        .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`);
+        .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`
+          + (p.source !== "planner" && p.officers > 0 ? `<br><button type="button" class="small keep" data-keep="${i}">Keep as my post</button>` : ""));
       m.addTo(resultLayer);
       markers.push(m);
       if (p.radius_m > 0) L.circle([p.lat, p.lng], { radius: p.radius_m, color: st.color, weight: 1, dashArray: "4,4", fillOpacity: 0.05, pmIgnore: true, interactive: false }).addTo(reachLayer);
@@ -528,6 +619,26 @@
     card.hidden = false;
     card.innerHTML = `<b>${s.on_duty}</b><span>on duty${r.range && r.range.low !== r.range.high ? ` · ${r.range.low}–${r.range.high}` : ""}</span>`;
     renderApprove();
+  }
+
+  // A calculated post the commander wants fixed: it becomes the planner's own post (stays put, can be
+  // dragged with Edit shapes, officers editable) and the next calculation plans around it.
+  map.on("popupopen", (e) => {
+    const b = e.popup.getElement() && e.popup.getElement().querySelector("[data-keep]");
+    if (b) b.addEventListener("click", () => { keepPost(Number(b.dataset.keep)); map.closePopup(); });
+  });
+
+  function keepPost(i) {
+    const p = state.result.posts[i];
+    const type = { traffic: "traffic", entry: "entry", command_post: "command_post" }[p.type] || "fixed";
+    const props = { kind: "post", id: uid(), name: p.name.replace(/^Foot post \d+ — /, "").slice(0, 80), post_type: type, officers: p.officers };
+    const layer = L.marker([p.lat, p.lng], { icon: drawnIcon(props) });
+    layer.feature = { type: "Feature", properties: props };
+    drawn.addLayer(layer);
+    wireLayer(layer);
+    renderFeatures();
+    changed({ places: false });
+    toast("Now your post: it stays put. Drag it with Edit shapes or change its officers, then recalculate.");
   }
 
   $("#reachToggle").addEventListener("change", (e) => (e.target.checked ? reachLayer.addTo(map) : reachLayer.remove()));
@@ -701,13 +812,19 @@
     try {
       const { plans } = await api("/api/plans");
       list.innerHTML = plans.length ? plans.map((p) => `<div class="plan-row"><div><b>${esc(p.name)}</b><small>${esc(p.date || "no date")} · ${STATUS_TEXT[p.status]}${p.revision ? ` · rev ${p.revision}` : ""} · saved ${new Date(p.updated_at).toLocaleDateString()}</small></div>
-        <button class="small" data-open="${esc(p.id)}">Open</button><button class="danger small" data-del="${esc(p.id)}">Delete</button></div>`).join("") : '<p class="muted">No saved plans yet.</p>';
+        <button class="small" data-open="${esc(p.id)}">Open</button><button class="ghost small" data-copy="${esc(p.id)}" title="Same drawing and details, as a new draft">Copy</button><button class="danger small" data-del="${esc(p.id)}">Delete</button></div>`).join("") : '<p class="muted">No saved plans yet.</p>';
     } catch (err) { list.innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
   });
   $("#plansList").addEventListener("click", async (e) => {
     const open = e.target.dataset.open;
     const del = e.target.dataset.del;
+    const copy = e.target.dataset.copy;
     if (open) { $("#dlgPlans").close(); try { await openPlan(open); } catch (err) { toast(err.message, true); } }
+    if (copy) {
+      $("#dlgPlans").close();
+      try { const p = await api(`/api/plans/${copy}/copy`, { method: "POST" }); await openPlan(p.id); toast("Copied as a new draft. Change the date, then recalculate."); }
+      catch (err) { toast(err.message, true); }
+    }
     if (del) {
       if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Confirm"; return; }
       try { await api(`/api/plans/${del}`, { method: "DELETE" }); e.target.closest(".plan-row").remove(); if (del === state.planId) newPlan(); } catch (err) { toast(err.message, true); }

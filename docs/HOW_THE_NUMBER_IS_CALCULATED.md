@@ -36,8 +36,10 @@ reach of the station (2.5 km by default).
   stadiums and theatres, tourist attractions and landmarks, train and bus stations,
   parks, schools, markets, places of worship, restaurants, hotels. Hospitals are listed
   so the plan can remind you to keep their access clear. Places up to 150 m outside the
-  drawing count. Any place can be switched off, and you can mark your own hotspots
-  (a known trouble corner, a fireworks launch site) with a weight from 1 to 5.
+  drawing count. Any place can be switched off for one plan. The department can add places
+  the map is missing, correct a name or kind, or mark a place closed; those changes apply
+  to every plan. You can also mark plan-only hotspots (a known trouble corner, a fireworks
+  launch site) with a weight from 1 to 5.
 
 ### 2. Posts that must be there
 

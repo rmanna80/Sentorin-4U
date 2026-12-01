@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from shapely.geometry import shape
 from shapely.ops import unary_union
 
-from . import calendar_factors, muster, osm, weather
+from . import calendar_factors, library, muster, osm, weather
 from .config import DEFAULT_SETTINGS, merged_settings
 from .db import now_iso
 from .engine import PlanError, compute, event_times
@@ -89,13 +89,19 @@ def _center(features: dict) -> dict | None:
 
 
 def _context(request: Request, features: dict, settings: dict) -> tuple[dict | None, str | None]:
+    """Map data for the drawing, with the department's own places and corrections laid over it."""
     env, store = _state(request)
+    b = _bbox(features, settings["venue_buffer_m"] + 150)
+    rows = store.list_places(b)
     try:
-        b = _bbox(features, settings["venue_buffer_m"] + 150)
         ctx = osm.fetch_context(env, store, b)
         ctx["available"] = True
+        ctx["venues"] = library.apply(ctx["venues"], rows)
         return ctx, None
     except osm.MapDataError as exc:
+        if rows:   # no roads, but the department's places still count
+            return {"venues": library.apply([], rows), "roads": [], "available": False,
+                    "source": "department places only"}, str(exc)
         return None, str(exc)
 
 
@@ -122,13 +128,15 @@ def health():
 
 @router.get("/meta")
 def meta(request: Request):
+    from .venues import CATEGORY_LABELS
     env, _ = _state(request)
     s = _settings(request)
     return {"product": "Sentorin Detail", "version": request.app.version, "agency_name": s["agency_name"],
             "agency_code": s["agency_code"], "timezone": s["timezone"], "event_types": EVENT_TYPES,
             "muster": {"pull_enabled": bool(env.muster_api_key),
                        "webhook_enabled": bool(env.muster_webhook_url and env.muster_webhook_secret)},
-            "map_data": "fixture" if env.osm_fixture else "openstreetmap", "nominatim_url": env.nominatim_url}
+            "map_data": "fixture" if env.osm_fixture else "openstreetmap", "nominatim_url": env.nominatim_url,
+            "place_kinds": [{"value": k, "label": CATEGORY_LABELS[k]} for k in library.KINDS]}
 
 
 @router.get("/geocode")
@@ -140,11 +148,15 @@ def geocode(request: Request, q: str = Query(min_length=2, max_length=200)):
         raise HTTPException(502, str(exc))
 
 
-def _places_out(ctx: dict) -> dict:
+def _places_out(ctx: dict, rows: list[dict]) -> dict:
     from .venues import CATEGORY_LABELS
+    venues = library.apply(ctx["venues"], rows)
     return {"source": ctx.get("source"), "roads": len(ctx["roads"]),
-            "venues": [{**{k: v[k] for k in ("id", "name", "category", "lat", "lng")},
-                        "label": CATEGORY_LABELS[v["category"]]} for v in ctx["venues"]]}
+            "venues": [{**{k: v[k] for k in ("id", "name", "category", "lat", "lng", "source")},
+                        "label": CATEGORY_LABELS[v["category"]], "note": v.get("note", ""),
+                        "library_id": v.get("library_id"), "replaces": v.get("replaces")} for v in venues],
+            "closed": [{"library_id": r["id"], "name": r["name"], "replaces": r["replaces"]}
+                       for r in library.closed(rows)]}
 
 
 @router.post("/places")
@@ -157,7 +169,7 @@ def places(request: Request, body: ComputeIn):
     env, store = _state(request)
     b = _bbox(body.features, _settings(request)["venue_buffer_m"] + 150)
     try:
-        return _places_out(osm.fetch_context(env, store, b))
+        return _places_out(osm.fetch_context(env, store, b), store.list_places(b))
     except osm.MapDataError as exc:
         raise HTTPException(502, {"message": str(exc), "query": exc.query, "bbox": list(exc.bbox or b),
                                   "overpass_url": env.overpass_url})
@@ -176,9 +188,61 @@ def import_places(request: Request, body: ImportIn):
     if not (-90 <= s < n <= 90 and -180 <= w < e <= 180) or (n - s) > 0.2 or (e - w) > 0.3:
         raise HTTPException(400, "Map box is not usable.")
     try:
-        return _places_out(osm.import_elements(store, (s, w, n, e), body.elements))
+        return _places_out(osm.import_elements(store, (s, w, n, e), body.elements), store.list_places((s, w, n, e)))
     except osm.MapDataError as exc:
         raise HTTPException(400, str(exc))
+
+
+# ------------------------------------------------------------------ the department's places
+class PlaceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    category: str
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    note: str = Field(default="", max_length=300)
+    replaces: str | None = Field(default=None, max_length=60, pattern=r"^(node|way|relation)/\d+$")
+
+
+def _check_place(body: PlaceIn) -> dict:
+    if body.category not in library.KINDS + [library.CLOSED]:
+        raise HTTPException(400, f"Kind must be one of: {', '.join(library.KINDS)} or closed.")
+    if body.category == library.CLOSED and not body.replaces:
+        raise HTTPException(400, "Only a place from the map can be marked closed; delete your own place instead.")
+    return {**body.model_dump(), "name": body.name.strip(), "note": body.note.strip()}
+
+
+@router.get("/library/places")
+def list_library(request: Request):
+    from .venues import CATEGORY_LABELS
+    rows = request.app.state.store.list_places()
+    return {"places": [{**r, "label": CATEGORY_LABELS.get(r["category"], "Closed")} for r in rows],
+            "kinds": [{"value": k, "label": CATEGORY_LABELS[k]} for k in library.KINDS]}
+
+
+@router.post("/library/places")
+def add_place(request: Request, body: PlaceIn):
+    return request.app.state.store.save_place(_check_place(body))
+
+
+@router.put("/library/places/{place_id}")
+def update_place(request: Request, place_id: str, body: PlaceIn):
+    store = request.app.state.store
+    current = store.get_place(place_id)
+    if not current:
+        raise HTTPException(404, "Place not found")
+    fields = _check_place(body)
+    if fields.get("replaces") != current.get("replaces"):
+        raise HTTPException(400, "A correction stays tied to the map place it corrects.")
+    return store.save_place(fields, place_id)
+
+
+@router.delete("/library/places/{place_id}")
+def delete_place(request: Request, place_id: str):
+    store = request.app.state.store
+    if not store.get_place(place_id):
+        raise HTTPException(404, "Place not found")
+    store.delete_place(place_id)
+    return {"deleted": place_id}
 
 
 @router.get("/weather")
@@ -360,6 +424,14 @@ def delete_plan(request: Request, plan_id: str):
         raise HTTPException(409, "This plan was sent to Muster. Cancel it first, so Muster releases the shifts.")
     store.delete_plan(plan_id)
     return {"deleted": plan_id}
+
+
+@router.post("/plans/{plan_id}/copy")
+def copy_plan(request: Request, plan_id: str):
+    """A new draft from an earlier plan: same drawing, places and settings, ready for a new date."""
+    _, store = _state(request)
+    p = _plan_or_404(store, plan_id)
+    return store.create_plan(f"{p['name']} (copy)"[:120], p["data"], None)
 
 
 @router.post("/plans/{plan_id}/approve")

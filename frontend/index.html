@@ -75,7 +75,9 @@
 
     <section class="block">
       <h2>Places nearby</h2>
-      <p class="hint">Bars, venues, attractions, transit and schools from OpenStreetMap. Untick any that do not apply (closed, wrong, irrelevant).</p>
+      <p class="hint">Bars, venues, attractions, transit and schools from OpenStreetMap. Untick one to leave it out of this plan; <b>Edit</b> fixes its name or kind, or marks it closed, for every plan.</p>
+      <div class="row"><button type="button" id="btnAddPlace" class="ghost small">+ Add a missing place</button></div>
+      <div id="placeEditor" class="place-editor" hidden></div>
       <div id="placesInfo" class="muted">Draw an area or route to look up places.</div>
       <div id="placesList" class="places"></div>
     </section>

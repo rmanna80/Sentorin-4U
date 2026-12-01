@@ -384,7 +384,8 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
             continue
         share = time_share(v["category"], times["start"], times["end"])
         places.append({**v, "x": x, "y": y, "share": share,
-                       "weight": round(base_weight(v["category"], s) * share, 3), "source": "openstreetmap"})
+                       "weight": round(base_weight(v["category"], s) * share, 3),
+                       "source": v.get("source", "openstreetmap")})
     for f in feats["hotspot"]:
         lng, lat = f["geometry"]["coordinates"][:2]
         x, y = frame.xy(lng, lat)

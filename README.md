@@ -29,6 +29,12 @@ Detail is a separate app from Muster. They connect through a small API (see
   the station is close. A flat crowd ratio is shown for comparison, not used as a headcount.
 - **Places around the event** from OpenStreetMap (bars, venues, attractions, transit,
   schools, parks), weighted by the hours of the event, plus hotspots you mark yourself.
+- **The department's own places**: add a bar or building OpenStreetMap is missing, rename
+  or re-type a map place (a restaurant that is a bar at night), or mark one closed. Saved
+  once, used by every plan, even when the map service is down.
+- **Commander control**: "Keep as my post" locks any calculated post in place (drag it,
+  change its officers), and the next calculation plans around it. "Copy" turns last year's
+  plan into this year's draft.
 - **Risk factors** for event type, alcohol, holidays and high-activity days (July 4th, New
   Year's Eve, St. Patrick's Day, Thanksgiving Eve…), night, weekend, incidents, threat
   level, VIPs and the National Weather Service forecast. They shorten each officer's
@@ -70,7 +76,9 @@ Muster's offline copy left in the browser; reload once and Detail removes it.
    point again. Or **Event area**: outline the area and click the first point to close it.
 3. Fill in **When and what**: date, times, expected crowd, alcohol, and so on.
    **Get forecast** fills the weather from the National Weather Service (US, about 7 days ahead).
-4. Check **Places nearby** and untick anything that does not apply.
+4. Check **Places nearby**: untick anything that does not apply to this event, use **Edit**
+   to fix a wrong name or kind or mark a place closed, and **+ Add a missing place** for
+   a bar or building the map does not have.
 5. **Calculate staffing**. Click any post in the list to find it on the map; tick
    **Show each post's reach** to see the coverage circles.
 6. **Save**, then **Approve and send** to hand the plan to Muster.
