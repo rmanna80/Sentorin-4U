@@ -68,6 +68,10 @@ Example from the synthetic test town: [`contracts/examples/staffing_request.exam
   (≤ 500), a map `location`, and report and release times.
 - `slots[]` inside each position: **one per officer per shift block**, each with a
   deterministic UUID `slot_id`, `starts_at` and `ends_at` (always 24 hours or less).
+- `positions[].instructions`: the sergeant's note for the officers at that post, or null.
+  It also starts the position's `note`, so it survives Muster's 500-character limit; show
+  it to the officer who takes the shift. `event.briefing` is the note for everyone on the
+  detail (radio channel, parking, who is in charge).
 - `status`: `approved` or `cancelled`. Pulled requests also carry `pending_changes: true`
   when the plan was edited after this revision was approved (Muster keeps working from
   the approved revision until the commander approves again).
@@ -81,7 +85,7 @@ Muster's `shift_assignments` already fits this shape:
 | `slot.slot_id` | `shift_assignments.id` (client-generated UUID, so a re-send never duplicates) |
 | `slot.starts_at` / `ends_at` | `starts_at` / `ends_at` |
 | `position.post` | `post` |
-| `position.note` | `note` |
+| `position.note` | `note` (begins with the post's instructions, when there are any) |
 | (none) | `officer_id = NULL`: an open shift until someone takes it |
 | `muster_hints.create_shifts_as` | `status = 'draft'`: the scheduler reviews, then publishes |
 | `position.rank_title` | `overtime_offers.rank_title`: who may be offered the shift |

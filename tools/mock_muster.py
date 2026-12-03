@@ -69,8 +69,14 @@ async def webhook(request: Request):
     applied[req["request_id"]] = req
     print(f"\n{request.headers.get('x-sentorin-event')}: {req['event']['name']} rev {req['revision']} — "
           f"create {len(changes['create'])}, update {len(changes['update'])}, cancel {len(changes['cancel'])}")
+    if req["event"].get("briefing"):
+        print(f"  briefing for everyone: {req['event']['briefing']}")
     for row in changes["create"][:12]:
         print(f"  open shift {row['starts_at'][11:16]}-{row['ends_at'][11:16]}  {row['rank_title']:<10} {row['post']}")
+        if row.get("instructions"):
+            print(f"      note for this post: {row['instructions']}")
+    for row in changes["update"][:12]:
+        print(f"  updated  {row['post']}" + (f"  note: {row['instructions']}" if row.get("instructions") else ""))
     if len(changes["create"]) > 12:
         print(f"  … and {len(changes['create']) - 12} more")
     if req["status"] != "cancelled":

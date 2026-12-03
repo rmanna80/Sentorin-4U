@@ -137,9 +137,21 @@ table.breakdown tr.total td { border-bottom: 0; border-top: 2px solid var(--navy
 .phases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .phase { border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 13px; }
 .phase b { display: block; font-size: 20px; color: var(--navy); font-variant-numeric: tabular-nums; }
-.posts li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.posts li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .posts li:hover { background: var(--wash); }
 .posts .n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pnote { display: block; margin-top: 5px; padding: 4px 8px; background: #fff7e0; border-left: 3px solid #e39b00; border-radius: 4px; font-size: 13px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.posts li.note-editor { display: grid; grid-template-columns: 1fr; gap: 6px; cursor: default; background: #f6f9ff; border: 2px solid var(--blue); border-radius: 8px; padding: 10px; }
+.posts li.note-editor:hover { background: #f6f9ff; }
+.note-editor label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #39424d; }
+.note-btn { white-space: nowrap; }
+.lost-notes { display: grid; gap: 6px; background: #fff6e0; border: 1px solid #f1d58f; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 14px; }
+.lost { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.lost select { width: auto; max-width: 160px; min-height: 34px; font-size: 14px; }
+.popup-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.popup-actions button { min-height: 32px; }
+.pin { position: relative; }
+.pin.noted::after { content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; background: #f2c14e; border: 2px solid #fff; }
 .tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; color: #fff; white-space: nowrap; }
 
 /* approve */
@@ -175,7 +187,7 @@ table.breakdown tr.total td { border-bottom: 0; border-top: 2px solid var(--navy
 .pdot.off { background: #fff !important; box-shadow: 0 0 0 1px #888; opacity: .6; }
 .leaflet-popup-content { font-size: 13px; line-height: 1.45; }
 .leaflet-popup-content b { font-size: 14px; }
-.leaflet-popup-content button.keep { margin-top: 8px; min-height: 32px; }
+.leaflet-popup-content button.keep { min-height: 32px; }
 
 /* dialogs */
 .dialog { border: 0; border-radius: 12px; padding: 0; width: min(560px, 94vw); max-height: 88vh; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
@@ -221,6 +233,7 @@ table.breakdown tr.total td { border-bottom: 0; border-top: 2px solid var(--navy
 
 @media print {
   body { overflow: visible; height: auto; background: #fff; }
+  .note-btn, .note-editor, .lost-notes select, .lost-notes button,
   .top-actions, .tools, .calc-bar, .search, .reach-toggle, #approveBody button, #afterBlock, .feature-head button, .places, #placesInfo { display: none !important; }
   .layout { display: block; }
   .map-wrap { height: 120mm; page-break-after: always; }

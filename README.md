@@ -38,6 +38,10 @@ Detail is a separate app from Muster. They connect through a small API (see
 - **Commander control**: "Keep as my post" locks any calculated post in place (drag it,
   change its officers), and the next calculation plans around it. "Copy" turns last year's
   plan into this year's draft.
+- **Notes for the officers at each post**: "Add note" on any post with officers ("Watch the
+  side door of Murphy's at closing"). Notes stay with their post when the plan is
+  recalculated, print with the plan, and go to Muster at the start of each officer's shift
+  note. The event's briefing goes to everyone on the detail.
 - **Risk factors** for event type, alcohol, holidays and high-activity days (July 4th, New
   Year's Eve, St. Patrick's Day, Thanksgiving Eve…), night, weekend, incidents, threat
   level, VIPs and the National Weather Service forecast. They shorten each officer's

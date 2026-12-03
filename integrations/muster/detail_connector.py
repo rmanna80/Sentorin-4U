@@ -12,7 +12,7 @@ Mapping (Muster's shift_assignments table):
     slot.starts_at    -> starts_at
     slot.ends_at      -> ends_at                       (always <= 24 h)
     position.post     -> post                          (<= 80 chars)
-    position.note     -> note                          (<= 500 chars)
+    position.note     -> note                          (<= 500 chars; starts with the sergeant's instructions)
     officer_id        -> NULL                          (open shift until filled)
     status            -> 'draft'                       (scheduler reviews, then publishes)
     position.rank_title -> overtime_offers.rank_title  (who may be offered the shift)
@@ -92,6 +92,7 @@ def shift_rows(request: dict, *, agency_code: str | None = None) -> list[dict]:
             rows.append({"id": slot["slot_id"], "officer_id": None, "starts_at": slot["starts_at"],
                          "ends_at": slot["ends_at"], "post": pos["post"][:80], "note": pos["note"][:500],
                          "status": "draft", "rank_title": pos["rank_title"], "position_id": pos["position_id"],
+                         "instructions": pos.get("instructions"),
                          "request_id": request["request_id"], "revision": request["revision"]})
     return rows
 
@@ -104,7 +105,7 @@ def plan_changes(previous: dict | None, current: dict) -> dict:
     """
     new = {r["id"]: r for r in shift_rows(current)} if current["status"] != "cancelled" else {}
     old = {r["id"]: r for r in shift_rows(previous)} if previous else {}
-    keys = ("starts_at", "ends_at", "post", "note")
+    keys = ("starts_at", "ends_at", "post", "note", "instructions")
     return {
         "create": [r for k, r in new.items() if k not in old],
         "update": [r for k, r in new.items() if k in old and any(r[x] != old[k][x] for x in keys)],

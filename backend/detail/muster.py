@@ -62,7 +62,7 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
     name = (ev.get("name") or plan.get("name") or "Event detail").strip()
     positions: list[dict] = []
 
-    def add(position_id, role, rank_key, count, label, starts, ends, note, location=None):
+    def add(position_id, role, rank_key, count, label, starts, ends, note, location=None, instructions=None):
         if count <= 0:
             return
         slots = []
@@ -72,7 +72,9 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
                               "starts_at": s0, "ends_at": s1})
         positions.append({
             "position_id": position_id, "role": role, "rank_title": ranks[rank_key], "count": count,
-            "post": label[:80], "note": f"{name}: {note}"[:500], "location": location,
+            # the sergeant's instructions lead the shift note, so they survive Muster's 500-character limit
+            "post": label[:80], "note": ((f"{instructions} — " if instructions else "") + f"{name}: {note}")[:500],
+            "instructions": instructions, "location": location,
             "report_time": starts, "release_time": ends, "slots": slots,
         })
 
@@ -80,7 +82,7 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
         if p["officers"] <= 0:
             continue
         add(p["id"], ROLE_BY_TYPE.get(p["type"], "fixed_post"), "officer", p["officers"], p["name"],
-            p["report"], p["release"], p["reason"], {"lat": p["lat"], "lng": p["lng"]})
+            p["report"], p["release"], p["reason"], {"lat": p["lat"], "lng": p["lng"]}, instructions=p.get("note"))
     lead_start = min((p["report"] for p in result["posts"] if p["type"] in ("foot", "hotspot")), default=t["start"])
     add("response_team", "response_team", "officer", summ["response"], f"{name} — response team",
         lead_start, t["release"], "Mobile unit for calls inside the event")
@@ -103,7 +105,8 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
         "agency": {"code": settings.get("agency_code") or None, "name": settings.get("agency_name")},
         "event": {"name": name, "type": ev.get("event_type") or "other", "date": ev.get("date"),
                   "start": t["start"], "end": t["end"], "timezone": t["timezone"],
-                  "expected_attendance": result["crowd"]["attendance"], "center": center},
+                  "expected_attendance": result["crowd"]["attendance"], "center": center,
+                  "briefing": (ev.get("notes") or "").strip()[:2000] or None},
         "report_time": t["report"],
         "release_time": t["release"],
         "totals": {"on_duty": summ["on_duty"], "people_needed": summ["people_needed"], "shifts": shifts,

@@ -143,6 +143,20 @@ def main() -> int:
             page.wait_for_function("document.querySelector('#staleNote').hidden")
             page.screenshot(path=str(SHOTS / "1b-places.png"))
 
+            # the sergeant leaves a note for the officers at a post
+            page.locator("#result .posts li", has_text="Busy spot").locator("[data-note]").click()
+            page.fill("#result .note-editor textarea", "Two officers at the Tavern's side door from 9 pm. Radio Sgt. on ch. 3.")
+            page.click("#result .note-editor [data-act='save']")
+            page.wait_for_selector("#result .posts .pnote")
+            assert "side door" in page.inner_text("#result .posts")
+            assert page.locator(".leaflet-marker-icon .pin.noted").count() == 1
+            page.fill("textarea[name='notes']", "Radio channel 3. Park behind Village Hall.")
+            page.click("#btnCalc")
+            page.wait_for_function("document.querySelector('#staleNote').hidden && document.querySelector('#result .pnote')")
+            print("note after recalculating:", page.inner_text("#result .pnote")[:60])
+            page.locator("#result .pnote").scroll_into_view_if_needed()
+            page.screenshot(path=str(SHOTS / "1c-note.png"))
+
             page.fill("#planName", "July 4th parade 2027")
             page.click("#btnSave")
             try:
@@ -165,7 +179,9 @@ def main() -> int:
 
             page.click("#btnPayload")
             page.wait_for_selector("#dlgPayload[open]")
-            assert "sentorin.detail.staffing_request/v1" in page.inner_text("#payloadView")
+            payload_text = page.inner_text("#payloadView")
+            assert "sentorin.detail.staffing_request/v1" in payload_text
+            assert '"instructions": "Two officers at the Tavern' in payload_text and '"briefing": "Radio channel 3.' in payload_text
             page.click("#dlgPayload [data-close]")
 
             page.click("#btnSettings")
@@ -223,7 +239,8 @@ def main() -> int:
         mock.terminate()
         out = mock.communicate(timeout=5)[0] if mock.stdout else ""
         print("--- mock Muster said ---")
-        print("\n".join(line for line in out.splitlines() if "open shift" in line or "rev" in line or "fill" in line)[:2000])
+        print("\n".join(line for line in out.splitlines() if "open shift" in line or "rev" in line or "fill" in line
+                        or "note for this post" in line or "briefing" in line)[:2500])
     real = [e for e in errors if "favicon" not in e]
     if real:
         print("browser errors:", *real, sep="\n  ")

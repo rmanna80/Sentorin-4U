@@ -92,7 +92,7 @@
   // ------------------------------------------------------------------ state
   const state = {
     planId: null, status: "draft", revision: 0, tool: null, places: [], excluded: new Set(),
-    result: null, stale: false, meta: null, plan: null, dirty: false, closedPlaces: [],
+    result: null, stale: false, meta: null, plan: null, dirty: false, closedPlaces: [], postNotes: [],
   };
 
   const TYPE_STYLE = {
@@ -141,11 +141,11 @@
   map.pm.setGlobalOptions({ layerGroup: drawn, snappable: true, snapDistance: 12 });
   map.pm.setLang("en");
 
-  function pinIcon(type, text, { planner = false, size = 26, passive = false } = {}) {
+  function pinIcon(type, text, { planner = false, size = 26, passive = false, noted = false } = {}) {
     const st = TYPE_STYLE[type] || TYPE_STYLE.fixed;
     return L.divIcon({
       className: passive ? "passive" : "",
-      html: `<div class="pin ${st.shape} ${planner ? "planner" : ""}" style="width:${size}px;height:${size}px;background:${st.color}"><span>${esc(text)}</span></div>`,
+      html: `<div class="pin ${st.shape} ${planner ? "planner" : ""} ${noted ? "noted" : ""}" style="width:${size}px;height:${size}px;background:${st.color}"><span>${esc(text)}</span></div>`,
       iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2],
     });
   }
@@ -539,7 +539,7 @@
   }
 
   const saveDraft = debounce(() => {
-    store.set("draft", { planId: state.planId, name: $("#planName").value, features: features(), event: getEvent(), excluded: [...state.excluded] });
+    store.set("draft", { planId: state.planId, name: $("#planName").value, features: features(), event: getEvent(), excluded: [...state.excluded], postNotes: state.postNotes });
   }, 400);
 
   $("#planName").addEventListener("input", () => { state.dirty = true; saveDraft(); });
@@ -558,7 +558,7 @@
     for (let i = 0; i < 150 && state.placesBusy; i++) await new Promise((r) => setTimeout(r, 200));
     btn.textContent = "Calculating…";
     try {
-      state.result = await api("/api/compute", { body: { features: fc, event: ev, excluded_venues: [...state.excluded] } });
+      state.result = await api("/api/compute", { body: { features: fc, event: ev, excluded_venues: [...state.excluded], post_notes: state.postNotes } });
       state.stale = false;
       $("#staleNote").hidden = true;
       renderResult();
@@ -602,10 +602,14 @@
       <div class="sub">Through the day</div>
       <div class="phases">${r.phases.map((p) => `<div class="phase"><b>${p.with_supervision}</b>${esc(p.name)}<br><span class="muted">${timeOf(p.start)}–${timeOf(p.end)}</span></div>`).join("")}</div>
       ${r.warnings.length ? `<div class="sub">Check</div><ul class="warnings">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
-      <div class="sub">Posts (${r.posts.length}) — click one to find it</div>
+      <div class="sub">Posts (${r.posts.length}) — click one to find it, or add a note for the officers posted there</div>
+      ${(r.unmatched_notes || []).length ? `<div class="lost-notes"><b>Notes that lost their post</b><span class="muted">The plan changed and these posts are gone. Move each note to a post, or delete it.</span>
+        ${r.unmatched_notes.map((n) => `<div class="lost"><span>${esc(n.text)}<br><span class="muted">was at ${esc(n.name || "a post")}</span></span>
+          <select data-move="${esc(n.key)}" aria-label="Move this note to a post"><option value="">Move to…</option>${r.posts.map((p, i) => p.officers > 0 && !p.note ? `<option value="${i}">${esc(p.name)}</option>` : "").join("")}</select>
+          <button type="button" class="link" data-drop="${esc(n.key)}">Delete</button></div>`).join("")}</div>` : ""}
       <ul class="posts">${r.posts.map((p, i) => {
         const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
-        return `<li data-post="${i}"><span class="tag" style="background:${st.color}">${st.label}</span><span>${esc(p.name)}<br><span class="muted">${timeOf(p.report)}–${timeOf(p.release)}</span></span><span class="n">${p.officers}</span></li>`;
+        return `<li data-post="${i}"><span class="tag" style="background:${st.color}">${st.label}</span><span>${esc(p.name)}<br><span class="muted">${timeOf(p.report)}–${timeOf(p.release)}</span>${p.note ? `<span class="pnote">${esc(p.note)}</span>` : ""}</span><span class="n">${p.officers}</span>${p.officers > 0 ? `<button type="button" class="link note-btn" data-note="${i}">${p.note ? "Edit note" : "Add note"}</button>` : "<span></span>"}</li>`;
       }).join("")}</ul>
       <div class="row" style="margin-top:12px"><button class="ghost small" id="btnPrint">Print the plan</button></div>`;
     $("#btnPrint").addEventListener("click", () => window.print());
@@ -614,14 +618,17 @@
     r.posts.forEach((p, i) => {
       const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
       const label = p.type === "barricade" ? "B" : p.officers;
-      const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner", passive: true }), pmIgnore: true, zIndexOffset: 500 })
+      const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner", passive: true, noted: !!p.note }), pmIgnore: true, zIndexOffset: 500 })
         .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`
-          + (p.source !== "planner" && p.officers > 0 ? `<br><button type="button" class="small keep" data-keep="${i}">Keep as my post</button>` : ""));
+          + (p.note ? `<span class="pnote">${esc(p.note)}</span>` : "")
+          + (p.officers > 0 ? `<div class="popup-actions"><button type="button" class="small ghost" data-note-popup="${i}">${p.note ? "Edit note" : "Add note"}</button>`
+            + (p.source !== "planner" ? `<button type="button" class="small keep" data-keep="${i}">Keep as my post</button>` : "") + "</div>" : ""));
       m.addTo(resultLayer);
       markers.push(m);
       if (p.radius_m > 0) L.circle([p.lat, p.lng], { radius: p.radius_m, color: st.color, weight: 1, dashArray: "4,4", fillOpacity: 0.05, pmIgnore: true, interactive: false }).addTo(reachLayer);
     });
-    $$("#result .posts li").forEach((li) => li.addEventListener("click", () => {
+    $$("#result .posts li").forEach((li) => li.addEventListener("click", (e) => {
+      if (e.target.closest("[data-note], .note-editor") || li.classList.contains("note-editor")) return;
       const i = Number(li.dataset.post);
       map.setView([r.posts[i].lat, r.posts[i].lng], Math.max(map.getZoom(), 17));
       markers[i].openPopup();
@@ -635,9 +642,83 @@
   // A calculated post the commander wants fixed: it becomes the planner's own post (stays put, can be
   // dragged with Edit shapes, officers editable) and the next calculation plans around it.
   map.on("popupopen", (e) => {
-    const b = e.popup.getElement() && e.popup.getElement().querySelector("[data-keep]");
+    const el = e.popup.getElement();
+    const b = el && el.querySelector("[data-keep]");
     if (b) b.addEventListener("click", () => { keepPost(Number(b.dataset.keep)); map.closePopup(); });
+    const n = el && el.querySelector("[data-note-popup]");
+    if (n) n.addEventListener("click", () => { map.closePopup(); openNoteEditor(Number(n.dataset.notePopup)); });
   });
+
+  // ------------------------------------------------------------------ notes for the officers at a post
+  // The sergeant's instructions ("watch the side door of Murphy's at closing"). Saved with the plan by
+  // where the post stands; after each calculation the server puts every note back on its post
+  // (backend/detail/notes.py). Approving sends them to Muster at the start of each officer's shift note.
+  $("#result").addEventListener("click", (e) => {
+    const add = e.target.closest("[data-note]");
+    const drop = e.target.closest("[data-drop]");
+    if (add) { e.stopPropagation(); openNoteEditor(Number(add.dataset.note)); }
+    if (drop) {
+      state.postNotes = state.postNotes.filter((n) => n.key !== drop.dataset.drop);
+      state.result.unmatched_notes = (state.result.unmatched_notes || []).filter((n) => n.key !== drop.dataset.drop);
+      notesChanged("Note deleted.");
+    }
+  });
+  $("#result").addEventListener("change", (e) => {
+    const key = e.target.dataset.move;
+    if (!key || e.target.value === "") return;
+    const p = state.result.posts[Number(e.target.value)];
+    const n = state.postNotes.find((x) => x.key === key);
+    if (!n || !p) return;
+    Object.assign(n, { post_id: p.id, type: p.type, lat: p.lat, lng: p.lng, name: p.name.slice(0, 80) });
+    p.note = n.text;
+    p.note_key = n.key;
+    state.result.unmatched_notes = state.result.unmatched_notes.filter((x) => x.key !== key);
+    notesChanged(`Note moved to ${p.name}.`);
+  });
+
+  function openNoteEditor(i) {
+    $$("#result .note-editor").forEach((el) => el.remove());
+    const p = state.result.posts[i];
+    const li = $(`#result .posts li[data-post="${i}"]`);
+    if (!p || !li) return;
+    li.insertAdjacentHTML("afterend", `<li class="note-editor"><label>Note for the ${p.officers === 1 ? "officer" : `${p.officers} officers`} at ${esc(p.name)}
+        <textarea maxlength="500" rows="3" placeholder="e.g. Watch the side door of Murphy's at closing. Keep the fire lane on Erie St clear.">${esc(p.note || "")}</textarea></label>
+      <span class="muted">Goes on their shift in Muster and on the printed plan.</span>
+      <div class="row"><button type="button" class="small" data-act="save">Save note</button><button type="button" class="ghost small" data-act="cancel">Cancel</button>
+      ${p.note ? '<button type="button" class="danger small" data-act="remove">Remove note</button>' : ""}</div></li>`);
+    const ed = li.nextElementSibling;
+    const box = ed.querySelector("textarea");
+    ed.scrollIntoView({ behavior: "smooth", block: "center" });
+    box.focus();
+    ed.querySelector('[data-act="save"]').addEventListener("click", () => setNote(i, box.value));
+    ed.querySelector('[data-act="cancel"]').addEventListener("click", () => ed.remove());
+    ed.querySelector('[data-act="remove"]')?.addEventListener("click", () => setNote(i, ""));
+  }
+
+  function setNote(i, raw) {
+    const p = state.result.posts[i];
+    const text = raw.trim().slice(0, 500);
+    const n = p.note_key && state.postNotes.find((x) => x.key === p.note_key);
+    if (!text) {
+      if (n) state.postNotes = state.postNotes.filter((x) => x !== n);
+      p.note = p.note_key = null;
+      return notesChanged("Note removed.");
+    }
+    const where = { post_id: p.id, type: p.type, lat: p.lat, lng: p.lng, name: p.name.slice(0, 80), text };
+    if (n) Object.assign(n, where);
+    else { const fresh = { key: uid(), ...where }; state.postNotes.push(fresh); p.note_key = fresh.key; }
+    p.note = text;
+    notesChanged(["approved", "changed"].includes(state.status)
+      ? "Note saved. Save the plan, then approve again to send it to Muster."
+      : "Note saved. Save the plan to keep it.");
+  }
+
+  function notesChanged(message) {
+    state.dirty = true;
+    saveDraft();
+    renderResult();
+    if (message) toast(message);
+  }
 
   function keepPost(i) {
     const p = state.result.posts[i];
@@ -743,7 +824,7 @@
   async function save({ quiet = false } = {}) {
     const name = $("#planName").value.trim() || getEvent().name || "Untitled plan";
     $("#planName").value = name;
-    const body = { name, features: features(), event: getEvent(), excluded_venues: [...state.excluded], result: state.stale ? null : state.result };
+    const body = { name, features: features(), event: getEvent(), excluded_venues: [...state.excluded], post_notes: state.postNotes, result: state.stale ? null : state.result };
     try {
       const p = state.planId ? await api(`/api/plans/${state.planId}`, { method: "PUT", body }) : await api("/api/plans", { body });
       state.planId = p.id;
@@ -770,6 +851,7 @@
     state.status = p.status;
     state.revision = p.revision;
     state.excluded = new Set(p.data.excluded_venues || []);
+    state.postNotes = p.data.post_notes || [];
     $("#planName").value = p.name;
     loadFeatures(p.data.features);
     setEvent(p.data.event || {});
@@ -789,7 +871,7 @@
 
   function newPlan() {
     state.planId = null; state.plan = null; state.status = "draft"; state.revision = 0;
-    state.result = null; state.stale = false; state.excluded = new Set(); state.dirty = false;
+    state.result = null; state.stale = false; state.excluded = new Set(); state.dirty = false; state.postNotes = [];
     $("#planName").value = "";
     drawn.clearLayers();
     renderFeatures();
@@ -990,12 +1072,13 @@
     }
     if (draft && (draft.features?.features?.length || draft.event?.date)) {
       if (draft.planId) { try { await openPlan(draft.planId); } catch { /* plan gone: restore the draft below */ state.planId = null; } }
-      const savedVersion = state.plan ? JSON.stringify([state.plan.data.features, state.plan.data.event]) : null;
+      const savedVersion = state.plan ? JSON.stringify([state.plan.data.features, state.plan.data.event, state.plan.data.post_notes || []]) : null;
       $("#planName").value = draft.name || $("#planName").value;
       loadFeatures(draft.features);
       setEvent(draft.event || {});
       state.excluded = new Set(draft.excluded || []);
-      const unsaved = JSON.stringify([features(), getEvent()]) !== savedVersion;
+      state.postNotes = draft.postNotes || state.postNotes;
+      const unsaved = JSON.stringify([features(), getEvent(), state.postNotes]) !== savedVersion;
       if (unsaved && state.plan) { state.dirty = true; if (state.result) { state.stale = true; $("#staleNote").hidden = false; } }
       if (drawn.getLayers().length) { map.fitBounds(drawn.getBounds(), { padding: [40, 40], maxZoom: 17 }); refreshPlaces(); }
     }

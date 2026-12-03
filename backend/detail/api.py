@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from shapely.geometry import shape
 from shapely.ops import unary_union
 
-from . import calendar_factors, library, muster, osm, weather
+from . import calendar_factors, library, muster, notes, osm, weather
 from .config import DEFAULT_SETTINGS, merged_settings
 from .db import now_iso
 from .engine import PlanError, compute, event_times
@@ -23,10 +23,22 @@ EVENT_TYPES = list(DEFAULT_SETTINGS["event_type_factors"])
 MAX_SPAN_M = 10_000
 
 
+class PostNote(BaseModel):
+    """Instructions for the officers at one post; see notes.py for how it finds its post."""
+    key: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    post_id: str = Field(min_length=1, max_length=80)
+    type: str = Field(max_length=20)
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    name: str = Field(default="", max_length=80)
+    text: str = Field(min_length=1, max_length=500)
+
+
 class ComputeIn(BaseModel):
     features: dict
     event: dict
     excluded_venues: list[str] = Field(default_factory=list, max_length=2000)
+    post_notes: list[PostNote] = Field(default_factory=list, max_length=500)
 
 
 class PlanIn(ComputeIn):
@@ -116,6 +128,7 @@ def run_compute(request: Request, body: ComputeIn, *, solver: bool = True) -> di
         raise HTTPException(400, str(exc))
     if map_error:
         result["warnings"].insert(0, map_error)
+    notes.attach(result, [n.model_dump() for n in body.post_notes])
     result["computed_at"] = now_iso()
     return result
 
@@ -383,7 +396,8 @@ def _plan_or_404(store, plan_id: str) -> dict:
 
 
 def _data(body: ComputeIn) -> dict:
-    return {"features": body.features, "event": body.event, "excluded_venues": body.excluded_venues}
+    return {"features": body.features, "event": body.event, "excluded_venues": body.excluded_venues,
+            "post_notes": [n.model_dump() for n in body.post_notes]}
 
 
 @router.get("/plans")
