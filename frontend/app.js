@@ -585,6 +585,24 @@
     const rows = r.breakdown.map((b) => `<tr><td>${esc(b.label)}<span class="detail">${esc(b.detail)}</span></td><td class="n">${b.count}</td></tr>`).join("");
     const base = state.meta ? state.meta.attendees_per_officer : null;
     const c = r.crowd;
+    const eq = r.equipment || {};
+    const cost = r.cost || {};
+    const postRow = (p, i) => {
+      const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
+      return `<li data-post="${i}"><span class="tag" style="background:${st.color}">${st.label}</span><span>${esc(p.name)}<br><span class="muted">${timeOf(p.report)}–${timeOf(p.release)}${p.barrier === "block vehicle" ? " · block vehicle" : ""}</span>${p.note ? `<span class="pnote">${esc(p.note)}</span>` : ""}</span><span class="n">${p.officers}</span>${p.officers > 0 ? `<button type="button" class="link note-btn" data-note="${i}">${p.note ? "Edit note" : "Add note"}</button>` : "<span></span>"}</li>`;
+    };
+    const indexed = r.posts.map((p, i) => [p, i]);
+    const group = (list) => {
+      const staffed = list.filter(([p]) => p.officers > 0);
+      const quiet = list.filter(([p]) => p.officers <= 0);
+      return `<ul class="posts">${staffed.map(([p, i]) => postRow(p, i)).join("")}</ul>`
+        + (quiet.length ? `<details class="quiet-posts"><summary>${quiet.length} barricaded street${quiet.length === 1 ? "" : "s"} (no officer; watched by a post nearby)</summary><ul class="posts">${quiet.map(([p, i]) => postRow(p, i)).join("")}</ul></details>` : "");
+    };
+    const sectors = r.sectors || [];
+    const postsHtml = sectors.length
+      ? sectors.map((sc) => `<div class="sector"><div class="sector-head"><b>${esc(sc.name)}</b><span>${sc.officers} officer${sc.officers === 1 ? "" : "s"} · 1 supervisor${sc.radio ? ` · radio ${esc(sc.radio)}` : ""}</span></div>${group(indexed.filter(([p]) => p.sector === sc.id))}</div>`).join("")
+        + group(indexed.filter(([p]) => !p.sector))
+      : group(indexed);
     $("#result").innerHTML = `
       <div class="headline"><div class="big">${s.on_duty}</div>
         <div class="what">people on duty at the busiest time</div>
@@ -594,11 +612,14 @@
       <div class="sub">Crowd</div>
       <p class="facts">${fmt(c.attendance)} expected (${c.source}) · ${esc(c.density_level)} crowd · ${c.people_per_m2} people/m² of ${fmt(c.standing_area_m2)} m² standing room${c.route_length_m ? ` · ${fmt(c.route_length_m)} m of route` : ""}.
         ${(c.zones || []).length > 1 ? `By place: ${c.zones.map((z) => `${esc(z.name)} ${fmt(z.crowd)} (${esc(z.density_level)}${z.given ? ", own figure" : ""})`).join(" · ")}.` : ""}
-        Each officer watches about ${r.coverage.radius_m} m${r.coverage.risk_reach < 0.999 ? " (closer together because of the risk factors)" : ""}.</p>
+        Each officer watches about ${r.coverage.radius_m} m${r.coverage.risk_reach < 0.999 ? " (closer together because of the risk factors)" : ""}.
+        ${c.capacity && c.capacity.at_2 ? `Room for about ${fmt(c.capacity.at_2)} at 2 people per m² (Jacobs method).` : ""}</p>
+      ${eq.closures ? `<div class="sub">Road closures</div><p class="facts">${eq.closures} closure${eq.closures === 1 ? "" : "s"}: ${eq.block_vehicles ? `<b>${eq.block_vehicles} block vehicle${eq.block_vehicles === 1 ? "" : "s"}</b> (DPW truck, plow or water-filled barrier) at ${esc({ major: "the major roads", route: "every closure on the route and the major roads", all: "every closure", none: "" }[eq.level])}${eq.raised_for_threat ? " (raised for the threat level)" : ""}` : "barricades only"}${eq.barricades ? ` · ${fmt(eq.barricades)} barricades` : ""}.</p>` : ""}
+      ${cost.total_hours ? `<div class="sub">Hours${cost.estimate != null ? " and cost" : ""}</div><p class="facts">${fmt(cost.hours.officer)} officer, ${fmt(cost.hours.supervisor)} supervisor${cost.hours.command ? `, ${fmt(cost.hours.command)} command` : ""} hours = <b>${fmt(cost.total_hours)} hours</b>${cost.estimate != null ? ` · about <b>$${fmt(Math.round(cost.estimate))}</b>` : " · enter hourly rates in Settings for a cost estimate"}${cost.minimum_hours ? ` (at least ${cost.minimum_hours} h a person)` : ""}.</p>` : ""}
       <div class="sub">Risk factors</div>
       <p class="facts" style="margin-bottom:6px">They bring officers closer together${r.coverage.area ? " and set how many foot posts an event area gets" : ""}. For comparison, a flat 1 officer per ${fmt(base || 500)} people would call for ${fmt(c.ratio_reference)}.</p>
       <ul class="factors">${r.factors.length ? r.factors.map((f) => `<li><span class="x">× ${f.value.toFixed(2)}</span><span>${esc(f.label)}</span></li>`).join("") + `<li><span class="x">= ${r.combined_factor.toFixed(2)}</span><span>combined${r.factor_capped ? " (capped)" : ""}</span></li>` : '<li class="muted">None: an ordinary day and event.</li>'}</ul>
-      ${r.explanation.length > 1 ? `<p class="facts" style="margin-top:8px">${esc(r.explanation.slice(1).join(" "))}</p>` : ""}
+      ${r.explanation.length > 1 ? `<p class="facts" style="margin-top:8px">${esc(r.explanation.slice(1).filter((x) => !x.startsWith("Closures:")).join(" "))}</p>` : ""}
       <div class="sub">Through the day</div>
       <div class="phases">${r.phases.map((p) => `<div class="phase"><b>${p.with_supervision}</b>${esc(p.name)}<br><span class="muted">${timeOf(p.start)}–${timeOf(p.end)}</span></div>`).join("")}</div>
       ${r.warnings.length ? `<div class="sub">Check</div><ul class="warnings">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
@@ -607,19 +628,29 @@
         ${r.unmatched_notes.map((n) => `<div class="lost"><span>${esc(n.text)}<br><span class="muted">was at ${esc(n.name || "a post")}</span></span>
           <select data-move="${esc(n.key)}" aria-label="Move this note to a post"><option value="">Move to…</option>${r.posts.map((p, i) => p.officers > 0 && !p.note ? `<option value="${i}">${esc(p.name)}</option>` : "").join("")}</select>
           <button type="button" class="link" data-drop="${esc(n.key)}">Delete</button></div>`).join("")}</div>` : ""}
-      <ul class="posts">${r.posts.map((p, i) => {
-        const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
-        return `<li data-post="${i}"><span class="tag" style="background:${st.color}">${st.label}</span><span>${esc(p.name)}<br><span class="muted">${timeOf(p.report)}–${timeOf(p.release)}</span>${p.note ? `<span class="pnote">${esc(p.note)}</span>` : ""}</span><span class="n">${p.officers}</span>${p.officers > 0 ? `<button type="button" class="link note-btn" data-note="${i}">${p.note ? "Edit note" : "Add note"}</button>` : "<span></span>"}</li>`;
-      }).join("")}</ul>
-      <div class="row" style="margin-top:12px"><button class="ghost small" id="btnPrint">Print the plan</button></div>`;
-    $("#btnPrint").addEventListener("click", () => window.print());
+      ${postsHtml}
+      <div class="sub">Print and share</div>
+      <div class="row exports"><button class="small" id="btnPrint">Print operations plan</button>
+        <button class="ghost small" data-export="kml" title="Google Earth, ArcGIS Field Maps, ATAK / iTAK / WinTAK">Map for field apps (KML)</button>
+        <button class="ghost small" data-export="csv">Assignments (CSV)</button>
+        <button class="ghost small" data-export="geojson">GeoJSON</button>
+        <button class="ghost small" data-export="kml" data-public="1" title="Route, areas and road closures only: no officer posts">Public road-closure map</button></div>`;
+    $("#btnPrint").addEventListener("click", () => withSavedPlan((id) => window.open(`/print#plan-${id}`, "_blank")));
+    $$("#result [data-export]").forEach((b) => b.addEventListener("click", () => withSavedPlan((id) => {
+      const a = document.createElement("a");
+      a.href = `/api/plans/${id}/export?format=${b.dataset.export}${b.dataset.public ? "&public=true" : ""}`;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    })));
 
     const markers = [];
     r.posts.forEach((p, i) => {
       const st = TYPE_STYLE[p.type] || TYPE_STYLE.fixed;
       const label = p.type === "barricade" ? "B" : p.officers;
       const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.type, label, { planner: p.source === "planner", passive: true, noted: !!p.note }), pmIgnore: true, zIndexOffset: 500 })
-        .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`
+        .bindPopup(`<b>${esc(p.name)}</b><br>${esc(st.label)} · ${p.officers} officer${p.officers === 1 ? "" : "s"}${p.added ? ` (incl. ${p.added} for crowd size)` : ""}${p.sector ? ` · Sector ${esc(p.sector)}` : ""}${p.barrier ? ` · ${esc(p.barrier)}` : ""}<br>${esc(p.reason)}<br><span class="muted">Report ${timeOf(p.report)} · release ${timeOf(p.release)}</span>`
           + (p.note ? `<span class="pnote">${esc(p.note)}</span>` : "")
           + (p.officers > 0 ? `<div class="popup-actions"><button type="button" class="small ghost" data-note-popup="${i}">${p.note ? "Edit note" : "Add note"}</button>`
             + (p.source !== "planner" ? `<button type="button" class="small keep" data-keep="${i}">Keep as my post</button>` : "") + "</div>" : ""));
@@ -628,7 +659,7 @@
       if (p.radius_m > 0) L.circle([p.lat, p.lng], { radius: p.radius_m, color: st.color, weight: 1, dashArray: "4,4", fillOpacity: 0.05, pmIgnore: true, interactive: false }).addTo(reachLayer);
     });
     $$("#result .posts li").forEach((li) => li.addEventListener("click", (e) => {
-      if (e.target.closest("[data-note], .note-editor") || li.classList.contains("note-editor")) return;
+      if (e.target.closest("[data-note], .note-editor") || li.classList.contains("note-editor") || !li.dataset.post) return;
       const i = Number(li.dataset.post);
       map.setView([r.posts[i].lat, r.posts[i].lng], Math.max(map.getZoom(), 17));
       markers[i].openPopup();
@@ -718,6 +749,14 @@
     saveDraft();
     renderResult();
     if (message) toast(message);
+  }
+
+  async function withSavedPlan(then) {
+    try {
+      if (!state.planId || state.dirty) await save({ quiet: true });
+      if (state.stale) return toast("Recalculate first: the inputs changed since the last calculation.", true);
+      then(state.planId);
+    } catch { /* save() already said why */ }
   }
 
   function keepPost(i) {
@@ -932,16 +971,22 @@
       ["standby_at_station", "Officers on standby at the station back up the detail", "checkbox", "No response team on the detail when the event is within reach"], ["standby_reach_m", "Standby reach (m)", "number", "2,500 m ≈ a few minutes' drive"], ["standby_covers_breaks", "Standby officers cover breaks", "checkbox"]]],
     ["Crowd", [["attendees_per_officer", "Attendees per officer", "number", "Default 500 (CNA calculator, from the Special Events Contingency Planning Job Aids Manual). Caps foot posts in a large event area; shown for comparison"], ["crowd_ratio_floor", "Also use it as a minimum headcount", "checkbox", "Off: placement decides the number"], ["multiplier_cap", "Cap on combined factors", "number"], ["alcohol_factor", "Alcohol served ×", "number"], ["night_factor", "Runs into the night ×", "number"], ["weekend_night_factor", "Friday/Saturday night ×", "number"], ["high_activity_day_factor", "High-activity day ×", "number", "July 4th, New Year's Eve, St. Patrick's Day…"], ["holiday_factor", "Other federal holiday ×", "number"], ["vip_factor", "VIP attending ×", "number"], ["rain_attendance_share", "Crowd share when rain is likely", "number", "0.85 = 15% smaller"], ["spectator_depth_m", "Parade crowd depth each side (m)", "number"], ["area_usable_share", "Standing share of a drawn area", "number", "0.5 = half (buildings, lots)"]]],
     ["Coverage", [["foot_post_radius_m", "Foot-post reach (m)", "number", "How far one officer is expected to watch and reach"], ["risk_shrinks_reach", "Risk factors bring officers closer together", "checkbox"], ["area_streets_only", "In event areas, cover streets and busy places only", "checkbox", "Not yards, fields or water"], ["officers_per_foot_post", "Officers per foot post", "number", "2 = pairs"], ["coverage_target", "Share of the area to cover", "number", "0.95 = 95%"], ["traffic_post_coverage_share", "Traffic officer's crowd reach share", "number"], ["venue_buffer_m", "Count places this far outside (m)", "number"], ["hotspot_post_threshold", "Busy-spot score for its own post", "number", "Two bars at night score 6"]]],
-    ["Roads", [["major_crossing_officers", "Officers at major-road closures", "number"], ["minor_crossing_officers", "Officers at side-street closures", "number", "0 = barricade; an officer nearby watches it"], ["barricades_must_be_watched", "Every barricade within reach of an officer", "checkbox"], ["route_end_posts", "Officers at staging and at dispersal", "number"]]],
+    ["Roads", [["major_crossing_officers", "Officers at major-road closures", "number"], ["minor_crossing_officers", "Officers at side-street closures", "number", "0 = barricade; an officer nearby watches it"], ["barricades_must_be_watched", "Every barricade within reach of an officer", "checkbox"], ["route_end_posts", "Officers at staging and at dispersal", "number"],
+      ["block_vehicles_at", "Block vehicles at", "select:major=Major-road closures|route=Every closure on the route|all=Every closure|none=None (barricades only)", "DPW trucks, plows or water-filled barriers against vehicle ramming (CISA). Elevated or high threat raises it a step"],
+      ["barricades_per_closure", "Barricades per closure", "number"]]],
+    ["Radio and cost", [["radio_channels", "Radio channels, command first", "text", "e.g. Ch 1 Command, Ch 3 Events A, Ch 4 Events B: sectors take them in turn"],
+      ["minimum_billable_hours", "Minimum hours paid per person", "number", "Call-out minimum in the contract; 0 = none"]]],
     ["People and time", [["supervisor_span", "Officers per supervisor", "number"], ["command_threshold", "Add event command at (people)", "number"], ["response_team_size", "Response team size", "number"], ["response_team_min_attendance", "Response team from crowds of", "number"], ["break_relief_after_hours", "Break relief after (hours)", "number"], ["break_relief_ratio", "Posted officers per relief officer", "number"], ["max_shift_hours", "Longest shift (hours)", "number"], ["pre_event_minutes", "Closures and staging start (min before)", "number"], ["foot_post_lead_minutes", "Foot posts start (min before)", "number"], ["dispersal_minutes", "Dispersal lasts (min after)", "number"]]],
   ];
-  const DICT_SPEC = [["rank_titles", "Rank titles sent to Muster", "text"], ["venue_weights", "How much each kind of place matters", "number"], ["event_type_factors", "Event type ×", "number"]];
+  const DICT_SPEC = [["rank_titles", "Rank titles sent to Muster (use Muster's, e.g. Patrol Officer)", "text"], ["hourly_rates", "Hourly overtime rate by rank ($, 0 = no estimate)", "number"], ["venue_weights", "How much each kind of place matters", "number"], ["event_type_factors", "Event type ×", "number"]];
 
   async function openSettings() {
     try {
       const [{ settings }, cal] = await Promise.all([api("/api/settings"), api("/api/calibration")]);
       const f = $("#settingsForm");
-      const field = ([k, label, type, help]) => type === "checkbox"
+      const field = ([k, label, type, help]) => type.startsWith("select:")
+        ? `<label>${esc(label)}<select name="${k}">${type.slice(7).split("|").map((o) => o.split("=")).map(([v, t]) => `<option value="${v}" ${settings[k] === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>${help ? `<small>${esc(help)}</small>` : ""}</label>`
+        : type === "checkbox"
         ? `<label class="check-row"><span><input name="${k}" type="checkbox" ${settings[k] ? "checked" : ""}> ${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</label>`
         : `<label>${esc(label)}<input name="${k}" type="${type === "coord" ? "number" : type}" ${type === "number" ? 'step="any" min="0"' : type === "coord" ? 'step="any" data-nullable="1"' : ""} value="${esc(settings[k] ?? "")}">${help ? `<small>${esc(help)}</small>` : ""}</label>`;
       f.innerHTML = SETTINGS_SPEC.map(([legend, fields]) => `<fieldset><legend>${legend}</legend>${fields.map(field).join("")}${legend === "Station and standby" ? '<div class="pick"><button type="button" class="ghost small" id="btnPickStation">Pick on map</button></div>' : ""}</fieldset>`).join("")

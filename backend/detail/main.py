@@ -86,6 +86,10 @@ def create_app(env=None) -> FastAPI:
         @app.get("/", include_in_schema=False)
         def index():
             return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache"})
+
+        @app.get("/print", include_in_schema=False)
+        def print_plan():
+            return FileResponse(frontend / "print.html", headers={"Cache-Control": "no-cache"})
     return app
 
 

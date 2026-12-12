@@ -78,6 +78,12 @@ DEFAULT_SETTINGS: dict = {
     "minor_crossing_officers": 0,        # 0 = barricade the side street; an officer nearby watches it
     "barricades_must_be_watched": True,  # every barricade within reach of some officer
     "route_end_posts": 2,                # officers at the staging area and again at dispersal
+    # What closes each road. After vehicle-ramming attacks on parades (Waukesha, 2021), CISA's Vehicle
+    # Ramming Action Guide recommends blocking vehicle access to crowds; many departments park DPW
+    # trucks or plows across closed crossings. major | route | all | none. Elevated or high threat
+    # raises it one step.
+    "block_vehicles_at": "major",
+    "barricades_per_closure": 2,
     "road_half_width_m": 6,
     "spectator_depth_m": 5,              # depth of the crowd on each side of a parade route
     "area_usable_share": 0.5,            # share of a drawn area people can stand in (buildings, lots)
@@ -132,8 +138,17 @@ DEFAULT_SETTINGS: dict = {
     "dispersal_minutes": 45,
     "foot_post_lead_minutes": 30,
 
-    # Names Muster uses for overtime offers
+    # Names Muster uses for overtime offers: use the same rank titles as Muster ("Patrol Officer")
     "rank_titles": {"officer": "Officer", "supervisor": "Sergeant", "command": "Lieutenant"},
+
+    # Radio plan (ICS 205): the first channel is command; sectors take the rest in turn.
+    # e.g. "Ch 1 Command, Ch 3 Events A, Ch 4 Events B". Blank prints lines to fill in by hand.
+    "radio_channels": "",
+
+    # Cost estimate: hourly overtime rate by rank (0 = don't estimate) and the minimum hours paid
+    # per person per shift (call-out minimum in many contracts).
+    "hourly_rates": {"officer": 0, "supervisor": 0, "command": 0},
+    "minimum_billable_hours": 0,
 }
 
 

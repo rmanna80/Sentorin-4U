@@ -1,0 +1,1061 @@
+{
+ "elements": [
+  {
+   "type": "way",
+   "id": 5001,
+   "tags": {
+    "highway": "secondary",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3335809
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3279521
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5002,
+   "tags": {
+    "highway": "secondary",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3279521
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.324
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5003,
+   "tags": {
+    "highway": "secondary",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.324
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3200479
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5004,
+   "tags": {
+    "highway": "secondary",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3200479
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3144191
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5005,
+   "tags": {
+    "highway": "primary",
+    "name": "Route 207"
+   },
+   "geometry": [
+    {
+     "lat": 41.3956694,
+     "lon": -74.324
+    },
+    {
+     "lat": 41.4000104,
+     "lon": -74.324
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.324
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5006,
+   "tags": {
+    "highway": "primary",
+    "name": "Route 207"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.324
+    },
+    {
+     "lat": 41.4043514,
+     "lon": -74.324
+    },
+    {
+     "lat": 41.4083306,
+     "lon": -74.3238802
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5007,
+   "tags": {
+    "highway": "tertiary",
+    "name": "Erie Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3972973,
+     "lon": -74.3331018
+    },
+    {
+     "lat": 41.4000104,
+     "lon": -74.3292695
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3266347
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5008,
+   "tags": {
+    "highway": "tertiary",
+    "name": "Erie Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3266347
+    },
+    {
+     "lat": 41.4032661,
+     "lon": -74.3253174
+    },
+    {
+     "lat": 41.4049844,
+     "lon": -74.323521
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5009,
+   "tags": {
+    "highway": "residential",
+    "name": "Church Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4030852,
+     "lon": -74.3323833
+    },
+    {
+     "lat": 41.4030852,
+     "lon": -74.3156167
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5010,
+   "tags": {
+    "highway": "residential",
+    "name": "Grand Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4009148,
+     "lon": -74.3314252
+    },
+    {
+     "lat": 41.4009148,
+     "lon": -74.3162155
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5011,
+   "tags": {
+    "highway": "residential",
+    "name": "Webster Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.4041705,
+     "lon": -74.329988
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3177724
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5012,
+   "tags": {
+    "highway": "residential",
+    "name": "Park Place"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3293892
+    },
+    {
+     "lat": 41.3998295,
+     "lon": -74.3182515
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5013,
+   "tags": {
+    "highway": "residential",
+    "name": "Murray Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3319042
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3319042
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5014,
+   "tags": {
+    "highway": "residential",
+    "name": "Murray Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3319042
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3319042
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5015,
+   "tags": {
+    "highway": "residential",
+    "name": "Greenwich Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3305868
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3305868
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5016,
+   "tags": {
+    "highway": "residential",
+    "name": "Greenwich Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3305868
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3305868
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5017,
+   "tags": {
+    "highway": "residential",
+    "name": "Railroad Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3292695
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3292695
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5018,
+   "tags": {
+    "highway": "residential",
+    "name": "Railroad Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3292695
+    },
+    {
+     "lat": 41.4030852,
+     "lon": -74.3292695
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5019,
+   "tags": {
+    "highway": "residential",
+    "name": "Scotchtown Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3279521
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3279521
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5020,
+   "tags": {
+    "highway": "residential",
+    "name": "Scotchtown Avenue"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3279521
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3279521
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5021,
+   "tags": {
+    "highway": "residential",
+    "name": "South Church Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4009148,
+     "lon": -74.3253174
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3253174
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5022,
+   "tags": {
+    "highway": "residential",
+    "name": "South Church Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3253174
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3253174
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5023,
+   "tags": {
+    "highway": "residential",
+    "name": "Green Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3226826
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3226826
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5024,
+   "tags": {
+    "highway": "residential",
+    "name": "Green Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3226826
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3226826
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5025,
+   "tags": {
+    "highway": "residential",
+    "name": "Court Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4009148,
+     "lon": -74.3213653
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3213653
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5026,
+   "tags": {
+    "highway": "residential",
+    "name": "Court Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3213653
+    },
+    {
+     "lat": 41.4030852,
+     "lon": -74.3213653
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5027,
+   "tags": {
+    "highway": "residential",
+    "name": "Ronan Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3200479
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3200479
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5028,
+   "tags": {
+    "highway": "residential",
+    "name": "Ronan Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3200479
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3200479
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5029,
+   "tags": {
+    "highway": "residential",
+    "name": "Clinton Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3187305
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3187305
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5030,
+   "tags": {
+    "highway": "residential",
+    "name": "Clinton Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3187305
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3187305
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5031,
+   "tags": {
+    "highway": "residential",
+    "name": "Lake Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.3998295,
+     "lon": -74.3174132
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3174132
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5032,
+   "tags": {
+    "highway": "residential",
+    "name": "Lake Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3174132
+    },
+    {
+     "lat": 41.4030852,
+     "lon": -74.3174132
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5033,
+   "tags": {
+    "highway": "residential",
+    "name": "Hill Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.4009148,
+     "lon": -74.3160958
+    },
+    {
+     "lat": 41.402,
+     "lon": -74.3160958
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5034,
+   "tags": {
+    "highway": "residential",
+    "name": "Hill Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3160958
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3160958
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5035,
+   "tags": {
+    "highway": "residential",
+    "name": "Orchard Lane"
+   },
+   "geometry": [
+    {
+     "lat": 41.4009148,
+     "lon": -74.3207665
+    },
+    {
+     "lat": 41.4002817,
+     "lon": -74.3207665
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5036,
+   "tags": {
+    "highway": "unclassified"
+   },
+   "geometry": [
+    {
+     "lat": 41.4056175,
+     "lon": -74.3335809
+    },
+    {
+     "lat": 41.4041705,
+     "lon": -74.3279521
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5037,
+   "tags": {
+    "highway": "living_street",
+    "name": "Main Street"
+   },
+   "geometry": [
+    {
+     "lat": 41.402,
+     "lon": -74.3144191
+    },
+    {
+     "lat": 41.4021809,
+     "lon": -74.3132215
+    }
+   ]
+  },
+  {
+   "type": "way",
+   "id": 5038,
+   "center": {
+    "lat": 41.4025426,
+    "lon": -74.3220239
+   },
+   "tags": {
+    "name": "Village Green",
+    "leisure": "park"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5039,
+   "lat": 41.4021628,
+   "lon": -74.3232814,
+   "tags": {
+    "name": "The Brass Rail",
+    "amenity": "bar"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5040,
+   "lat": 41.4018372,
+   "lon": -74.322982,
+   "tags": {
+    "name": "O'Malley's Pub",
+    "amenity": "pub"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5041,
+   "lat": 41.4021809,
+   "lon": -74.3225629,
+   "tags": {
+    "name": "Station House Tavern",
+    "amenity": "bar"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5042,
+   "lat": 41.401801,
+   "lon": -74.3222036,
+   "tags": {
+    "name": "Club 207",
+    "amenity": "nightclub"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5043,
+   "lat": 41.4010956,
+   "lon": -74.3291497,
+   "tags": {
+    "name": "Railroad Ale House",
+    "amenity": "pub"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5044,
+   "lat": 41.3999199,
+   "lon": -74.3172934,
+   "tags": {
+    "name": "Lakeside Lounge",
+    "amenity": "bar"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5045,
+   "lat": 41.4021809,
+   "lon": -74.3247186,
+   "tags": {
+    "name": "Village Spirits",
+    "shop": "alcohol"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5046,
+   "lat": 41.4018191,
+   "lon": -74.324479,
+   "tags": {
+    "name": "Restaurant 1",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5047,
+   "lat": 41.401801,
+   "lon": -74.323521,
+   "tags": {
+    "name": "Restaurant 2",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5048,
+   "lat": 41.4021628,
+   "lon": -74.3217245,
+   "tags": {
+    "name": "Restaurant 3",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5049,
+   "lat": 41.4018372,
+   "lon": -74.3211257,
+   "tags": {
+    "name": "Restaurant 4",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5050,
+   "lat": 41.4021809,
+   "lon": -74.3257964,
+   "tags": {
+    "name": "Restaurant 5",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5051,
+   "lat": 41.401801,
+   "lon": -74.3271138,
+   "tags": {
+    "name": "Restaurant 6",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5052,
+   "lat": 41.4021809,
+   "lon": -74.3204072,
+   "tags": {
+    "name": "Restaurant 7",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5053,
+   "lat": 41.4021628,
+   "lon": -74.3285509,
+   "tags": {
+    "name": "Restaurant 8",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5054,
+   "lat": 41.4018191,
+   "lon": -74.31897,
+   "tags": {
+    "name": "Restaurant 9",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5055,
+   "lat": 41.4031757,
+   "lon": -74.3237605,
+   "tags": {
+    "name": "Restaurant 10",
+    "amenity": "restaurant"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5056,
+   "lat": 41.402199,
+   "lon": -74.3250778,
+   "tags": {
+    "name": "Cafe 1",
+    "amenity": "cafe"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5057,
+   "lat": 41.4031305,
+   "lon": -74.3224431,
+   "tags": {
+    "name": "Cafe 2",
+    "amenity": "cafe"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5058,
+   "lat": 41.4021809,
+   "lon": -74.3208862,
+   "tags": {
+    "name": "Cafe 3",
+    "amenity": "cafe"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5059,
+   "lat": 41.4030672,
+   "lon": -74.3267545,
+   "tags": {
+    "name": "Cafe 4",
+    "amenity": "cafe"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5060,
+   "lat": 41.4018372,
+   "lon": -74.3198084,
+   "tags": {
+    "name": "Main Street Pizza",
+    "amenity": "fast_food"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5061,
+   "lat": 41.403447,
+   "lon": -74.3183712,
+   "tags": {
+    "name": "Goshen-style Historic Track",
+    "tourism": "attraction"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5062,
+   "lat": 41.4032661,
+   "lon": -74.3263952,
+   "tags": {
+    "name": "County History Museum",
+    "tourism": "museum"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5063,
+   "lat": 41.402199,
+   "lon": -74.321485,
+   "tags": {
+    "name": "Village Theatre",
+    "amenity": "theatre"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5064,
+   "lat": 41.4032661,
+   "lon": -74.3225629,
+   "tags": {
+    "name": "First Presbyterian Church",
+    "amenity": "place_of_worship"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5065,
+   "lat": 41.4031757,
+   "lon": -74.3279521,
+   "tags": {
+    "name": "St. John's Church",
+    "amenity": "place_of_worship"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5066,
+   "lat": 41.4008243,
+   "lon": -74.3187305,
+   "tags": {
+    "name": "Grace Methodist Church",
+    "amenity": "place_of_worship"
+   }
+  },
+  {
+   "type": "way",
+   "id": 5067,
+   "center": {
+    "lat": 41.4036279,
+    "lon": -74.3307066
+   },
+   "tags": {
+    "name": "Village Elementary School",
+    "amenity": "school"
+   }
+  },
+  {
+   "type": "way",
+   "id": 5068,
+   "center": {
+    "lat": 41.3990156,
+    "lon": -74.3168144
+   },
+   "tags": {
+    "name": "Valley High School",
+    "amenity": "school"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5069,
+   "lat": 41.3996486,
+   "lon": -74.3292695,
+   "tags": {
+    "name": "Erie Train Station",
+    "railway": "station"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5070,
+   "lat": 41.4018191,
+   "lon": -74.3254371,
+   "tags": {
+    "name": "Main Street Inn",
+    "tourism": "hotel"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5071,
+   "lat": 41.4025426,
+   "lon": -74.3273533,
+   "tags": {
+    "name": "Farmers Market",
+    "amenity": "marketplace"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5072,
+   "lat": 41.4008243,
+   "lon": -74.3253174,
+   "tags": {
+    "name": "Village Fire Department",
+    "amenity": "fire_station"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5073,
+   "lat": 41.3996486,
+   "lon": -74.324,
+   "tags": {
+    "name": "Village Police Department",
+    "amenity": "police"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5074,
+   "lat": 41.4057984,
+   "lon": -74.3148982,
+   "tags": {
+    "name": "Orange Regional Hospital",
+    "amenity": "hospital"
+   }
+  }
+ ]
+}

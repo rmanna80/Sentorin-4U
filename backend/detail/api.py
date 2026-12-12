@@ -7,12 +7,14 @@ import statistics
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+import re
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from shapely.geometry import shape
 from shapely.ops import unary_union
 
-from . import calendar_factors, library, muster, notes, osm, weather
+from . import calendar_factors, exports, library, muster, notes, osm, weather
 from .config import DEFAULT_SETTINGS, merged_settings
 from .db import now_iso
 from .engine import PlanError, compute, event_times
@@ -288,7 +290,10 @@ def compute_route(request: Request, body: ComputeIn):
 
 # ------------------------------------------------------------------ settings
 NUMERIC_LIMITS = {"attendees_per_officer": (10, 100_000), "foot_post_radius_m": (10, 1000),
-                  "coverage_target": (0.5, 1.0), "supervisor_span": (1, 50), "multiplier_cap": (1, 10)}
+                  "coverage_target": (0.5, 1.0), "supervisor_span": (1, 50), "multiplier_cap": (1, 10),
+                  "barricades_per_closure": (0, 20), "minimum_billable_hours": (0, 12)}
+CHOICES = {"block_vehicles_at": ("none", "major", "route", "all")}
+LONG_TEXT = {"radio_channels": 300}
 
 
 @router.get("/settings")
@@ -307,8 +312,10 @@ def put_settings(request: Request, body: dict):
         if isinstance(d, bool) or isinstance(d, str):
             if not isinstance(v, type(d)):
                 raise HTTPException(400, f"{k}: wrong type")
-            if isinstance(v, str) and len(v) > 120:
+            if isinstance(v, str) and len(v) > LONG_TEXT.get(k, 120):
                 raise HTTPException(400, f"{k}: too long")
+            if k in CHOICES and v not in CHOICES[k]:
+                raise HTTPException(400, f"{k}: one of {', '.join(CHOICES[k])}")
         elif isinstance(d, (int, float)):
             if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
                 raise HTTPException(400, f"{k}: must be a number of 0 or more")
@@ -500,6 +507,34 @@ def preview_request(request: Request, plan_id: str):
         raise HTTPException(409, "Calculate the plan first.")
     return muster.build_request(p, p["result"], _settings(request), env, status="draft_preview",
                                 center=_center(p["data"]["features"]))
+
+
+EXPORTS = {"kml": ("application/vnd.google-earth.kml+xml", "kml"), "geojson": ("application/geo+json", "geojson"),
+           "csv": ("text/csv; charset=utf-8", "csv")}
+
+
+@router.get("/plans/{plan_id}/export")
+def export_plan(request: Request, plan_id: str, format: Literal["kml", "geojson", "csv"] = "kml",
+                public: bool = False):
+    """The plan for other tools: KML for Google Earth, ArcGIS Field Maps or TAK; GeoJSON; assignments
+    as CSV. public=true leaves out officer posts and notes (route, areas and road closures only)."""
+    _, store = _state(request)
+    p = _plan_or_404(store, plan_id)
+    if not p["result"]:
+        raise HTTPException(409, "Calculate and save the plan first.")
+    if format == "kml":
+        body = exports.to_kml(p, public)
+    elif format == "geojson":
+        import json
+        body = json.dumps(exports.to_geojson(p, public), indent=1)
+    else:
+        if public:
+            raise HTTPException(400, "The assignment list is not public; use KML or GeoJSON for a closure map.")
+        body = exports.to_csv(p)
+    media, ext = EXPORTS[format]
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", p["name"]).strip("-")[:60] or "plan"
+    name = f"{slug}{'-road-closures' if public else ''}.{ext}"
+    return Response(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/plans/{plan_id}/after-action")

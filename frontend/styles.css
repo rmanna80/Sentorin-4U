@@ -153,6 +153,15 @@ table.breakdown tr.total td { border-bottom: 0; border-top: 2px solid var(--navy
 .pin { position: relative; }
 .pin.noted::after { content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; background: #f2c14e; border: 2px solid #fff; }
 .tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; color: #fff; white-space: nowrap; }
+.sector { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px 4px; margin-bottom: 10px; }
+.sector-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; padding: 2px 4px 6px; border-bottom: 2px solid var(--navy); }
+.sector-head b { color: var(--navy); }
+.sector-head span { font-size: 13px; color: var(--muted); }
+.sector .posts li:last-child { border-bottom: 0; }
+.quiet-posts { margin: 4px 0 2px; font-size: 13px; }
+.quiet-posts summary { cursor: pointer; color: var(--muted); padding: 4px; }
+.quiet-posts .posts { margin-top: 2px; }
+.exports { gap: 6px; }
 
 /* approve */
 .status-line { font-size: 14px; margin: 0 0 10px; }

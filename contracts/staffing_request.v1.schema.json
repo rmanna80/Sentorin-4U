@@ -162,6 +162,20 @@
             "object",
             "null"
           ]
+        },
+        "hours": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Officer, supervisor and command hours in the plan"
+        },
+        "estimated_cost": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Hours x the department's hourly rates; null when no rates are set"
         }
       }
     },
@@ -281,6 +295,22 @@
             ],
             "maxLength": 500,
             "description": "The sergeant's instructions for the officers at this post; also the start of `note`"
+          },
+          "sector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4,
+            "description": "Sector letter (A, B, ...): one supervisor per sector"
+          },
+          "radio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 40,
+            "description": "Radio channel for this position"
           }
         }
       }
@@ -311,6 +341,68 @@
     "generated_at": {
       "type": "string",
       "format": "date-time"
+    },
+    "sectors": {
+      "type": "array",
+      "description": "The detail's sectors (ICS divisions), one supervisor each",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "officers"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 4
+          },
+          "name": {
+            "type": "string"
+          },
+          "officers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "radio": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "radio": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Radio plan: command channel and one row per sector"
+    },
+    "equipment": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Road closures, block vehicles and barricades the plan needs",
+      "properties": {
+        "closures": {
+          "type": "integer"
+        },
+        "block_vehicles": {
+          "type": "integer"
+        },
+        "barricades": {
+          "type": "integer"
+        }
+      }
     }
   }
 }

@@ -18,6 +18,11 @@ Detail how many it filled. **No officer names cross the connection in either dir
 Muster can use **pull only** (simplest: poll every few minutes), **webhook only**, or
 both (webhook for speed, pull as the backstop if a push is missed).
 
+**Fastest way to connect today: the Muster bridge.** It needs no change to either app:
+it runs beside Muster, reads approved plans from Detail with the API key, and writes the
+shifts through Muster's own sync API with a scheduling account, exactly as a scheduler
+would. See [The Muster bridge](#the-muster-bridge) below.
+
 ## Setup
 
 On the **Detail** server:
@@ -30,8 +35,10 @@ On the **Detail** server:
 | `DETAIL_PUBLIC_URL` | Detail's own address, so each request carries a link back to the plan. |
 
 In Detail's **Settings**, set **Agency code in Muster** to the agency's code in Muster
-(e.g. `VGPD`) and the **rank titles** to the ones Muster uses for overtime offers
-(defaults: Officer, Sergeant, Lieutenant).
+(e.g. `VGPD`) and the **rank titles** to exactly the ones Muster uses, because Muster's
+overtime list offers a shift to people with the same rank title. Muster's demo data uses
+"Patrol Officer", "Sergeant" and "Lieutenant"; Detail's defaults are Officer, Sergeant,
+Lieutenant, so change Officer to Patrol Officer.
 
 On the **Muster** side, store Detail's address, the same API key and (if used) the
 webhook secret as server settings, e.g. `MUSTER_DETAIL_URL`, `MUSTER_DETAIL_API_KEY`,
@@ -72,6 +79,15 @@ Example from the synthetic test town: [`contracts/examples/staffing_request.exam
   It also starts the position's `note`, so it survives Muster's 500-character limit; show
   it to the officer who takes the shift. `event.briefing` is the note for everyone on the
   detail (radio channel, parking, who is in charge).
+- `positions[].sector` and `positions[].radio`: the sector the post belongs to (A, B, …)
+  and its radio channel. Each sector has its own supervisor position (`supervisor:A`,
+  `supervisor:B`, …) located where that sector's officers are; a supervisor beyond one per
+  sector is the plain `supervisor` position. The shift note starts with the instructions,
+  then "Sector A · radio Ch 3 · block vehicle here".
+- `sectors[]`, `radio` (command channel and one row per sector) and `equipment` (road
+  closures, block vehicles, barricades): for Muster screens or the scheduler's briefing.
+- `totals.hours` and `totals.estimated_cost`: hours in the plan, and a cost when the
+  department has entered hourly rates (otherwise null).
 - `status`: `approved` or `cancelled`. Pulled requests also carry `pending_changes: true`
   when the plan was edited after this revision was approved (Muster keeps working from
   the approved revision until the commander approves again).
@@ -133,7 +149,50 @@ hand-off points to Muster's own services:
 3. overtime: start an overtime offer per open shift with the position's `rank_title`.
 
 Then add a webhook route that calls `verify_webhook`, and/or a timer that calls
-`sync_once` every few minutes.
+`sync_once` every few minutes. (Or skip this and run the bridge, above.)
+
+## The Muster bridge
+
+[`integrations/muster/muster_bridge.py`](../integrations/muster/muster_bridge.py) connects
+the two apps today without changing either. Give it a Muster account that can edit the
+schedule (a scheduler, or a supervisor whose scope covers the shifts) and run it every
+minute or two (a scheduled task, cron, or `--every 120`):
+
+```
+python integrations/muster/muster_bridge.py --detail-url https://detail.example.org \
+    --detail-key "$DETAIL_MUSTER_API_KEY" --muster-url https://muster.example.org \
+    --agency VGPD --user detail.bridge --password "$MUSTER_BRIDGE_PASSWORD" \
+    --publish --offer-overtime --every 120
+```
+
+Each run:
+
+1. pulls the requests changed since the last run (`GET /api/v1/muster/staffing-requests`);
+2. works out what changed since the revision it last applied (`plan_changes`), and sends
+   Muster `shift create` / `update` / `cancel` operations through `POST /api/sync/push`, with
+   the slot id as the shift id. A shift that is already there is brought in line instead
+   of duplicated; every change carries a reason ("Sentorin Detail: … (plan revision 2)"),
+   which Muster's audit log keeps;
+3. with `--offer-overtime` (needs `--publish`), sends each new open shift to Muster's
+   overtime list for the position's rank title;
+4. reads each slot's shift (`GET /api/shifts/{id}`) and reports the filled count and the
+   overtime hours to Detail (`PUT .../fill`).
+
+It keeps what it applied in a small JSON file (`--state`), so a restart neither duplicates
+nor misses anything. Without `--publish`, shifts arrive as drafts for the scheduler to
+review and publish, as the request's `muster_hints` ask. Requests for another agency code
+are skipped.
+
+### Tested against a real Muster
+
+[`tools/real_muster_check.py`](../tools/real_muster_check.py) runs the whole story against
+a running Muster with its demo data (`python -m app.seed --reset`): Detail plans a parade
+with a festival, a note and a briefing, and approves it; the bridge creates every shift,
+published and open, with the right post, times and note, and sends them to the overtime
+list; three officers accept offers and the scheduler approves them; Detail shows "3 of 19
+filled" with the overtime hours; the commander shortens the route and changes the note,
+and only the changed shifts are touched while filled ones keep their officers; cancelling
+the plan cancels every shift. Each step is checked.
 
 ## Try it without Muster
 

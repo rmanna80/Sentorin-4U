@@ -28,7 +28,7 @@ from shapely.geometry import LineString, MultiPoint, Point, shape
 from shapely.ops import unary_union
 
 from . import calendar_factors
-from .geo import LocalFrame, frame_for, grid_points, points_along, to_line, to_polygon
+from .geo import frame_for, grid_points, points_along, to_line, to_polygon
 from .venues import CATEGORY_LABELS, base_weight, falloff, time_share
 
 DENSITY = {"light": 0.5, "moderate": 1.0, "dense": 2.0}          # people per square metre
@@ -165,13 +165,23 @@ def route_crossings(route: LineString, roads_m: list[tuple[dict, LineString]]) -
     return hits, route_streets
 
 
-COMPASS = ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"]
+
+
+def edge_side(poly, p: Point) -> str:
+    """Which side of the area a point on its edge is: 'north edge', 'south-west corner'...
+    Measured against the area's extent, so a long, flat area's top edge reads 'north', not 'north-east'."""
+    minx, miny, maxx, maxy = poly.bounds
+    ax = (p.x - (minx + maxx) / 2) / max(1.0, (maxx - minx) / 2)
+    ay = (p.y - (miny + maxy) / 2) / max(1.0, (maxy - miny) / 2)
+    ns, ew = ("north" if ay > 0 else "south"), ("east" if ax > 0 else "west")
+    if abs(ax) > 0.8 and abs(ay) > 0.8:
+        return f"{ns}-{ew} corner"
+    return f"{ns} edge" if abs(ay) >= abs(ax) else f"{ew} edge"
 
 
 def area_closures(poly, roads_m, area_name: str = "") -> list[dict]:
     ring = poly.exterior if poly.geom_type == "Polygon" else unary_union([g.exterior for g in poly.geoms])
     edge = ring.buffer(10)
-    centre = poly.centroid
     hits = []
     for road, line in roads_m:
         if not line.intersects(ring):
@@ -182,9 +192,8 @@ def area_closures(poly, roads_m, area_name: str = "") -> list[dict]:
         pts = [inter] if inter.geom_type == "Point" else list(getattr(inter, "geoms", []))
         for p in pts:
             if p.geom_type == "Point":
-                side = COMPASS[round(math.atan2(p.y - centre.y, p.x - centre.x) / (math.pi / 4)) % 8]
                 hits.append({"pt": p, "name": road["name"], "major": road["major"], "highway": road["highway"],
-                             "edge": f"{side} edge" + (f" of {area_name}" if area_name else "")})
+                             "edge": edge_side(poly, p) + (f" of {area_name}" if area_name else "")})
     return hits
 
 
@@ -324,6 +333,144 @@ def max_cover(cand: np.ndarray, dem: np.ndarray, w: np.ndarray, pre: np.ndarray,
     return {"chosen": chosen, "method": "budget", "optimal": False, "covered": float(w[covered].sum()) / total}
 
 
+# ---------------------------------------------------------------- organisation
+SECTOR_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"   # no I or O: they read as 1 and 0 on a radio log
+BARRIER_LEVELS = ("none", "major", "route", "all")
+
+
+def radio_channels(s: dict) -> list[str]:
+    raw = s.get("radio_channels") or ""
+    return [c.strip()[:40] for c in raw.replace(";", ",").split(",") if c.strip()][:30]
+
+
+def assign_sectors(posts: list[Post], supervisors: int, routes, zones, radius: float, s: dict) -> list[dict]:
+    """Split the staffed posts into one sector per supervisor (ICS divisions), each a stretch of the
+    route or a slice of an area, with about the same number of officers. Barricades join the sector of
+    the officer who watches them. The first radio channel is command; sectors take the rest in turn."""
+    staffed = [p for p in posts if p.officers + p.extra > 0]
+    if not staffed or supervisors <= 0:
+        return []
+    k = max(1, min(supervisors, len(staffed), len(SECTOR_LETTERS)))
+    near_route = max(60.0, radius * 1.5)
+
+    def order(p: Post):
+        pt = Point(p.x, p.y)
+        best = None
+        for ri, (_, line, _) in enumerate(routes):
+            d = line.distance(pt)
+            if d <= near_route and (best is None or d < best[0]):
+                best = (d, ri, line.project(pt))
+        if best:
+            return (0, best[1], best[2])                       # along the route, start to finish
+        placed = [(z["ground"].distance(pt), z) for z in zones if z["ground"] is not None]
+        if placed:
+            _, z = min(placed, key=lambda t: t[0])
+            c = z["ground"].centroid
+            return (1, z["index"], (math.degrees(math.atan2(p.x - c.x, p.y - c.y)) + 360) % 360)  # clockwise
+        return (2, 0, 0.0)
+
+    ordered = sorted(staffed, key=order)
+    for i, p in enumerate(ordered):
+        p.meta["order"] = i
+    total = sum(p.officers + p.extra for p in ordered)
+    groups: list[list[Post]] = [[] for _ in range(k)]
+    acc = 0
+    for p in ordered:
+        n = p.officers + p.extra
+        groups[min(k - 1, int((acc + n / 2) * k / total))].append(p)
+        acc += n
+    groups = [g for g in groups if g]
+    chans = radio_channels(s)
+    sectors = []
+    for i, g in enumerate(groups):
+        letter = SECTOR_LETTERS[i]
+        n = sum(p.officers + p.extra for p in g)
+        for p in g:
+            p.meta["sector"] = letter
+        radio = chans[1 + i % (len(chans) - 1)] if len(chans) > 1 else (chans[0] if chans else None)
+        sectors.append({"id": letter, "name": f"Sector {letter}", "officers": n, "posts": [p.id for p in g],
+                        "first": g[0].name, "last": g[-1].name, "radio": radio,
+                        "x": sum(p.x * (p.officers + p.extra) for p in g) / n,
+                        "y": sum(p.y * (p.officers + p.extra) for p in g) / n})
+    for p in posts:
+        if p.officers + p.extra <= 0:
+            watcher = min(staffed, key=lambda q: math.hypot(q.x - p.x, q.y - p.y))
+            p.meta["sector"], p.meta["order"] = watcher.meta.get("sector"), watcher.meta["order"] + 0.5
+    for sc in sectors:
+        sc["barricades"] = sum(1 for p in posts if p.officers + p.extra <= 0 and p.meta.get("sector") == sc["id"])
+    return sectors
+
+
+def radio_plan(s: dict, sectors: list[dict]) -> dict | None:
+    """ICS 205 in short: who talks on which channel. None when the department has not listed channels."""
+    chans = radio_channels(s)
+    if not chans:
+        return None
+    return {"command": chans[0],
+            "rows": [{"use": "Command, supervisors and the station", "channel": chans[0]}]
+            + [{"use": sc["name"], "channel": sc["radio"]} for sc in sectors]}
+
+
+def vehicle_barriers(posts: list[Post], s: dict, event: dict, routes, attendance: float) -> dict:
+    """What closes each road: a block vehicle (DPW truck, plow, water-filled barrier) or barricades.
+    After vehicle-ramming attacks on crowds (Waukesha's parade in 2021), CISA's Vehicle Ramming Action
+    Guide recommends blocking vehicle access to the crowd; elevated or high threat raises the level."""
+    level = s.get("block_vehicles_at") or "major"
+    level = level if level in BARRIER_LEVELS else "major"
+    raised = False
+    if level not in ("none", "all") and (event.get("threat_level") or "low") in ("elevated", "high"):
+        level, raised = BARRIER_LEVELS[BARRIER_LEVELS.index(level) + 1], True
+    closures = [p for p in posts if (p.source == "auto" and p.type in ("traffic", "barricade"))
+                or p.meta.get("closure")]
+    block = 0
+    for p in closures:
+        major, on_route = bool(p.meta.get("major")), p.meta.get("why") == "route crossing"
+        use = level == "all" or (level == "route" and (on_route or major)) or (level == "major" and major)
+        p.meta["barrier"] = "block vehicle" if use else "barricades"
+        block += bool(use)
+    per = max(0, int(s.get("barricades_per_closure") or 0))
+    where = {"major": "the major-road closures", "route": "every closure on the route and every major road",
+             "all": "every closure", "none": ""}[level]
+    out = {"closures": len(closures), "block_vehicles": block, "barricades": len(closures) * per,
+           "level": level, "raised_for_threat": raised}
+    parts = [f"{len(closures)} road closure{'s' if len(closures) != 1 else ''}"]
+    if block:
+        parts.append(f"{block} block vehicle{'s' if block != 1 else ''} (DPW trucks, plows or water-filled "
+                     f"barriers) at {where}" + (" (raised for the threat level)" if raised else ""))
+    if per:
+        parts.append(f"{out['barricades']} barricades ({per} per closure)")
+    out["summary"] = "Closures: " + "; ".join(parts) + "."
+    soft = [p for p in closures if p.meta["barrier"] == "barricades" and p.meta.get("why") == "route crossing"]
+    if soft and routes and attendance >= 1000 and level in ("none", "major"):
+        out["warning"] = (f"{len(soft)} closed side street{'s' if len(soft) != 1 else ''} on the route "
+                          f"{'have' if len(soft) != 1 else 'has'} barricades only, so a car could drive through "
+                          "into the crowd. CISA's vehicle-ramming guidance: a block vehicle or rated barrier where "
+                          "traffic can reach the route (Settings: Block vehicles at).")
+    return out
+
+
+def cost_estimate(posts: list[Post], s: dict, times: dict, shifts: int, supervisors: int, command: int,
+                  relief: int, floaters: int, lead: timedelta) -> dict:
+    """Hours by rank, and a cost when the department has entered hourly rates."""
+    minimum = float(s.get("minimum_billable_hours") or 0)
+
+    def person_hours(a, b):            # each shift block is one person, paid at least the minimum
+        return max((b - a).total_seconds() / 3600 / shifts, minimum) * shifts
+
+    hours = {"officer": 0.0, "supervisor": 0.0, "command": 0.0}
+    for p in posts:
+        if p.officers + p.extra:
+            hours["officer"] += (p.officers + p.extra) * person_hours(*p.meta["window"])
+    hours["officer"] += relief * person_hours(times["start"], times["end"])
+    hours["officer"] += floaters * person_hours(times["start"] - lead, times["release"])
+    hours["supervisor"] += supervisors * person_hours(times["report"], times["release"])
+    hours["command"] += command * person_hours(times["report"], times["release"])
+    rates = {k: float((s.get("hourly_rates") or {}).get(k) or 0) for k in hours}
+    estimate = round(sum(hours[k] * rates[k] for k in hours), 2) if any(rates.values()) else None
+    return {"hours": {k: round(v, 2) for k, v in hours.items()}, "total_hours": round(sum(hours.values()), 2),
+            "rates": rates, "estimate": estimate, "minimum_hours": minimum}
+
+
 # ---------------------------------------------------------------- main
 def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded_venues=(),
             use_solver: bool = True, solver_seconds: float = 8.0, with_range: bool = True,
@@ -440,9 +587,10 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
     # --- crowd: the event's figure, the areas' own figures, or an estimate; then shared out
     density_level = event.get("crowd_density") or "moderate"
     entered = event.get("expected_attendance")
+    entered = None if entered in (None, "") else max(0.0, float(entered))   # 0 is a figure: nobody expected
     given_total = sum(z["given"] for z in zones if z["given"] is not None)
     open_standing = sum(z["standing"] for z in zones if z["given"] is None) + route_standing
-    if entered:
+    if entered is not None:
         attendance = float(entered)
         source = "entered"
         if given_total > attendance:
@@ -459,7 +607,7 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
     for z in zones:
         z["crowd"] = z["given"] if z["given"] is not None else share(z["standing"])
     route_crowd = share(route_standing) if routes else 0.0
-    if not entered:
+    if entered is None:
         attendance = sum(z["crowd"] for z in zones) + route_crowd
         estimated_any = bool(routes) or any(z["given"] is None for z in zones)
         source = "estimated" if estimated_any else "area figures"
@@ -500,7 +648,6 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         z["level"] = level_for(z["crowd"], z["standing"], known or z["given"] is not None)
         crowd_warning(z["crowd"], z["standing"], f"in {z['name']}")
     density_level = level_for(attendance, crowd_area, known)
-    area_crowd = sum(z["crowd"] for z in zones)
 
     factors, factor, capped = crowd_factors(event, s, times, active_bars)
     if capped:
@@ -565,17 +712,35 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                           meta={"major": major, "why": kind}))
 
     if s["route_end_posts"] > 0:
+        end_text = {"staging": ("Staging", "Parade forms up here: units, floats and spectators arriving"),
+                    "dispersal": ("Dispersal", "Parade breaks up here: units leaving, crowd moving out"),
+                    "both": ("Staging and dispersal", "Parade forms up and breaks up here (the route is a loop)")}
         for f, line, _ in routes:
             nm = f["properties"].get("name") or "parade route"
-            for which, pt in (("staging", Point(line.coords[0])), ("dispersal", Point(line.coords[-1]))):
+            first, last = Point(line.coords[0]), Point(line.coords[-1])
+            ends = [("both", first)] if first.distance(last) <= CROSSING_MERGE_M else \
+                [("staging", first), ("dispersal", last)]
+            for which, pt in ends:
                 if any(pt.distance(m) <= MANUAL_OVERRIDE_M for m in manual_pts):
                     continue
-                posts.append(Post(id=f"{which}:{f['properties']['id']}", type=which,
-                                  name=f"{'Staging' if which == 'staging' else 'Dispersal'} — {nm}"[:80],
-                                  x=pt.x, y=pt.y, officers=s["route_end_posts"], cover_r=radius,
-                                  reason=("Parade forms up here: units, floats and spectators arriving"
-                                          if which == "staging" else
-                                          "Parade breaks up here: units leaving, crowd moving out")))
+                label, reason = end_text[which]
+                officers, x, y, name, meta = s["route_end_posts"], pt.x, pt.y, f"{label} — {nm}", {"end": which}
+                # An end on a closed crossing: one post holds both, so the map shows one marker there.
+                near = min(((pt.distance(Point(q.x, q.y)), q) for q in posts
+                            if q.source == "auto" and q.type in ("traffic", "barricade")),
+                           default=(1e9, None), key=lambda t: t[0])
+                if near[0] <= CROSSING_MERGE_M:
+                    q = near[1]
+                    posts.remove(q)
+                    officers += q.officers
+                    x, y, name = q.x, q.y, f"{label} — {q.name}"
+                    reason += (f"; also holds the closure at {q.name}"
+                               + (f" ({q.officers} officers for the major road)" if q.officers else ""))
+                    meta.update(closure=q.name, closure_officers=q.officers, major=q.meta.get("major"),
+                                why=q.meta.get("why"))
+                ptype = "dispersal" if which == "dispersal" else "staging"
+                posts.append(Post(id=f"{ptype}:{f['properties']['id']}", type=ptype, name=name[:80], x=x, y=y,
+                                  officers=officers, cover_r=radius, reason=reason, meta=meta))
 
     # busy places that earn their own post
     scored = [p for p in places if p["weight"] > 0]
@@ -725,15 +890,18 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
             wt += float(sum(falloff(math.hypot(p["x"] - x, p["y"] - y)) * p["weight"] for p in scored))
         r = radius if zi is None else zones[zi]["radius"]
         near_b = [b.name.split(" at ")[-1] for b in barricades if math.hypot(b.x - x, b.y - y) <= r]
-        if zi is None:
-            why = f"Watches this stretch of the route within {r:.0f} m"
+        if zi is None and routes:
+            why, zone = f"Watches this stretch of the route within {r:.0f} m", "route"
+        elif zi is None:       # no route: placed so every barricaded street into a closed area is watched
+            why, zone = f"Keeps the barricaded streets within {r:.0f} m in sight", "barricades"
         else:
             why = f"Placed where one officer reaches the most people and busy places in {zones[zi]['name']} ({r:.0f} m)"
+            zone = f"area:{zi}"
         if near_b:
             why += f"; watches the barricade{'s' if len(near_b) > 1 else ''} at {', '.join(near_b[:3])}"
         posts.append(Post(id=f"foot:{n}", type="foot", name=label[:80], x=x, y=y,
                           officers=s["officers_per_foot_post"], cover_r=r, weight=wt, reason=why,
-                          meta={"zone": "route" if zi is None else f"area:{zi}"}))
+                          meta={"zone": zone}))
 
     # --- people
     posted = sum(p.officers for p in posts)
@@ -791,6 +959,15 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
     }
     for p in posts:
         p.meta["window"] = windows.get(p.type, (times["start"] - lead, times["release"]))
+        if p.meta.get("end") == "both" or p.meta.get("closure"):   # held from set-up until the crowd is gone
+            p.meta["window"] = (times["report"], times["release"])
+
+    sectors = assign_sectors(posts, supervisors, routes, zones, radius, s)
+    posts.sort(key=lambda p: (p.meta.get("sector") or "~", p.meta.get("order", 0)))   # sector by sector, in order
+    for n, p in enumerate((p for p in posts if p.type == "foot"), start=1):         # number them in that order
+        p.name = f"Foot post {n}" + p.name[p.name.index(" —"):] if " —" in p.name else f"Foot post {n}"
+    equipment = vehicle_barriers(posts, s, event, routes, attendance)
+    cost = cost_estimate(posts, s, times, shifts, supervisors, command, relief, response + reserve, lead)
 
     # --- explanation
     def ll(x, y):
@@ -804,6 +981,7 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         "hotspot": [p for p in posts if p.type == "hotspot"],
         "planner": [p for p in posts if p.source == "planner"],
         "foot_route": [p for p in posts if p.type == "foot" and p.meta.get("zone") == "route"],
+        "foot_barricade": [p for p in posts if p.type == "foot" and p.meta.get("zone") == "barricades"],
         "foot_area": [p for p in posts if p.type == "foot" and str(p.meta.get("zone", "")).startswith("area:")],
     }
     breakdown = []
@@ -827,8 +1005,12 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         breakdown.append({"key": "barricade", "label": "Side streets barricaded (no officer)", "count": 0,
                           "detail": plural(len(barr), "barricade")
                           + (f", each within {radius:.0f} m of an officer who watches it" if watched_all else "")})
+    held = [p for p in groups["ends"] if p.meta.get("closure")]
     add_line("ends", "Staging and dispersal areas", sum(p.officers for p in groups["ends"]),
-             f"{plural(len(groups['ends']), 'post')} × {s['route_end_posts']}")
+             f"{plural(len(groups['ends']), 'post')} × {s['route_end_posts']}"
+             + "".join(f"; {p.name.split(' — ')[0].lower()} also holds the closure at {p.meta['closure']}"
+                       + (f" (+{p.meta['closure_officers']} for the major road)" if p.meta["closure_officers"] else "")
+                       for p in held))
     add_line("hotspot", "Busy places nearby", sum(p.officers for p in groups["hotspot"]),
              f"{plural(len(groups['hotspot']), 'cluster')} of bars, venues or attractions busy enough for "
              "their own officer")
@@ -842,6 +1024,10 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                  f"{plural(len(fr), 'post')} so {cover_r['covered'] * 100:.0f}% of the route"
                  + (" and every barricade" if barr and s["barricades_must_be_watched"] else "")
                  + f" is within {radius:.0f} m of an officer ({method})", always=True)
+    fb = groups["foot_barricade"]
+    add_line("foot_barricade", "Foot posts watching barricaded streets", sum(p.officers for p in fb),
+             f"{plural(len(fb), 'post')} so every barricaded street into the area is within {radius:.0f} m of "
+             f"an officer ({method})")
     for zi, info in enumerate(area_info):          # one line per event area, so each is accounted for
         fa = [p for p in posts if p.type == "foot" and p.meta.get("zone") == f"area:{zi}"]
         who = f"{info['crowd']:,} people ({'its own figure' if info['given'] else 'share of the event'}), " \
@@ -915,6 +1101,22 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         phases.append({"name": name, "start": a.isoformat(), "end": b.isoformat(), "officers": n,
                        "with_supervision": n + supervisors + command})
 
+    if equipment["closures"]:
+        explanation.append(equipment["summary"])
+    if equipment.get("warning"):
+        warnings.append(equipment["warning"])
+
+    # every post gets its own name: officers and Muster tell posts apart by it
+    seen: dict[str, int] = {}
+    for p in posts:
+        base = p.name[:74]
+        seen[base] = seen.get(base, 0) + 1
+        if seen[base] > 1:
+            p.name = f"{base} ({seen[base]})"
+    by_id = {p.id: p for p in posts}
+    for sc in sectors:                    # names are final now
+        sc["first"], sc["last"] = by_id[sc["posts"][0]].name, by_id[sc["posts"][-1]].name
+
     out_posts = []
     for p in posts:
         lat, lng = ll(p.x, p.y)
@@ -922,8 +1124,11 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
         out_posts.append({"id": p.id, "type": p.type, "name": p.name, "lat": lat, "lng": lng,
                           "officers": p.officers + p.extra, "base_officers": p.officers, "added": p.extra,
                           "reason": p.reason, "radius_m": round(p.cover_r), "source": p.source,
-                          "zone": p.meta.get("zone"),
+                          "zone": p.meta.get("zone"), "sector": p.meta.get("sector"),
+                          "barrier": p.meta.get("barrier"),
                           "report": a.isoformat(), "release": b.isoformat()})
+    for sc in sectors:
+        sc["lat"], sc["lng"] = ll(sc.pop("x"), sc.pop("y"))
 
     summary = {
         "on_duty": on_duty, "people_needed": on_duty * shifts, "shifts": shifts,
@@ -943,6 +1148,9 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                   "standing_area_m2": round(crowd_area), "coverage_area_m2": round(coverage_area.area),
                   "route_length_m": round(route_len), "people_per_m2": round(implied, 2),
                   "ratio_reference": crowd_needed,
+                  # Jacobs method: standing room × density. 2 per m² is a dense crowd, 4 is crush risk.
+                  "capacity": {"at_1": round(crowd_area), "at_2": round(crowd_area * 2),
+                               "at_4": round(crowd_area * 4)},
                   "zones": ([{"name": "Route", "crowd": round(route_crowd), "standing_m2": round(route_standing),
                               "density_level": route_level}] if routes else [])
                   + [{"name": z["name"], "crowd": round(z["crowd"]), "standing_m2": round(z["standing"]),
@@ -953,10 +1161,14 @@ def compute(fc: dict, event: dict, settings: dict, ctx: dict | None, *, excluded
                      "covered_share": round(cover_r["covered"] if routes or not area_info
                                             else min(a["covered_share"] for a in area_info), 3),
                      "target": s["coverage_target"],
-                     "foot_posts": len(groups["foot_route"]) + len(groups["foot_area"]),
+                     "foot_posts": len(groups["foot_route"]) + len(groups["foot_area"]) + len(groups["foot_barricade"]),
                      "areas": area_info, "area": area_info[0] if area_info else None},
         "station": station,
         "posts": out_posts,
+        "sectors": sectors,
+        "radio": radio_plan(s, sectors),
+        "equipment": {k: v for k, v in equipment.items() if k not in ("summary", "warning")},
+        "cost": cost,
         "places": [{k: p[k] for k in ("id", "name", "category", "lat", "lng", "weight", "share", "source",
                                       "inside", "distance_m")} | {"cluster": p.get("cluster"),
                                                                    "label": CATEGORY_LABELS[p["category"]]}

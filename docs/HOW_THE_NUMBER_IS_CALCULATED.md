@@ -52,8 +52,8 @@ reach of the station (2.5 km by default).
 |---|---|
 | Major-road closures | 2 officers where the route crosses a trunk, primary or secondary road. They also watch the crowd on their corner. |
 | Side-street closures | **Barricade, no officer.** Every barricade must be within reach of some officer, so one foot post between two side streets watches both. Set "officers at side-street closures" to 1 to staff them instead. |
-| Roads into an event area | When "Close roads into this area" is ticked, the same rules apply where roads cross the area's edge ("Main Street — west edge"). |
-| Staging and dispersal | 2 officers where the parade forms up, 2 where it breaks up. |
+| Roads into an event area | When "Close roads into this area" is ticked, the same rules apply where roads cross the area's edge ("Main Street — west edge"). With no parade route, the foot posts that keep these barricades in sight get their own line ("Foot posts watching barricaded streets"). |
+| Staging and dispersal | 2 officers where the parade forms up, 2 where it breaks up. A loop route forms up and breaks up in one place: one post of 2. When the route starts or ends on a closed crossing, one post holds both jobs (its officers are the end's 2 plus the closure's own), so the map never shows two markers on one corner. |
 | Busy places | Places within 60 m of each other form a cluster. A cluster scoring 6 or more gets its own officer. Two bars open at the time of the event score 6. |
 | Posts you place | Always included, with the number of officers you set. A post you place within 25 m of an automatic closure replaces it. |
 
@@ -126,6 +126,31 @@ is held in reserve.
   longer than 10 hours is split into shifts.
 - **The range**: the plan is recalculated for a smaller and a larger crowd (75%–135% of an
   entered crowd) so you can see how much the number depends on the crowd guess.
+
+### 7. Sectors, radio, closures and hours (they don't change the number)
+
+- **Sectors**: the staffed posts are put in order along the route (start to finish), then
+  around each event area (clockwise), and cut into as many sectors as there are
+  supervisors, each with about the same number of officers. Barricades join the sector of
+  the officer who watches them. Each sector gets a supervisor position of its own in
+  Muster, placed where its officers are.
+- **Radio**: list the channels in Settings, command first ("Ch 1 Command, Ch 3 Events A,
+  Ch 4 Events B"). Command, supervisors and the station use the first; sectors take the
+  rest in turn. Without channels, the printed plan leaves lines to write them in.
+- **What closes each road**: a block vehicle (DPW truck, plow or water-filled barrier) at
+  the major-road closures by default; the setting can be every closure on the route, every
+  closure, or none. An elevated or high threat level raises it one step. Each closure also
+  needs barricades (2 by default). When a route with 1,000 or more people has side streets
+  closed by barricades only, the plan says so: a car can drive through a sawhorse, and
+  CISA's vehicle-ramming guidance after the Waukesha parade attack is to block vehicle
+  access where traffic can reach the crowd.
+- **Hours and cost**: each officer's hours on post (report to release), supervisors and
+  command for the whole detail, relief and response teams for their windows; each person
+  is paid at least the department's minimum hours, if it has one. With hourly rates
+  entered per rank, the plan shows a cost.
+- **Room for the crowd** (Jacobs method): standing space × 2 people per m² is the most it
+  holds before it is a dense crowd; past 2 per m² the plan warns, past 4 it warns of crush
+  risk.
 
 ## What it does not know (yet)
 

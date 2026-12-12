@@ -42,6 +42,26 @@ Detail is a separate app from Muster. They connect through a small API (see
   side door of Murphy's at closing"). Notes stay with their post when the plan is
   recalculated, print with the plan, and go to Muster at the start of each officer's shift
   note. The event's briefing goes to everyone on the detail.
+- **Sectors with a supervisor each**: the posts are split into sectors (a stretch of the
+  route or a slice of an area) with about the same number of officers, one sergeant per
+  sector, like ICS divisions. List your radio channels in Settings and command gets the
+  first, sectors take the rest.
+- **A printed operations plan** laid out like the Incident Action Plan forms departments
+  already use for events: objectives and briefing (ICS 202), map, who is in charge and the
+  radio plan (ICS 203/205), road closures, and one assignment sheet per sector (ICS 204)
+  with each post's times, instructions and lines to write officers' names on.
+- **Road closures and vehicle barriers**: every closure says what holds it, a block vehicle
+  (DPW truck, plow or water-filled barrier) or barricades, with the equipment count. After
+  the Waukesha parade attack, CISA's vehicle-ramming guidance is to block vehicle access to
+  crowds; a plan with barricade-only closures on a crowded route says so, and an elevated
+  or high threat level puts block vehicles at more closures.
+- **Hours and cost**: officer, supervisor and command hours for the plan, and a cost when
+  the department enters its hourly rates (with a call-out minimum if the contract has one).
+- **Files for other tools**: KML for Google Earth, ArcGIS Field Maps and TAK (ATAK, iTAK,
+  WinTAK), GeoJSON, the assignment list as CSV, and a **public road-closure map** with the
+  route, areas and closures only (no officer posts or notes) for residents and the press.
+- **Crowd room check** (Jacobs method): how many people the drawn standing space holds at
+  2 per m², and a warning when the expected crowd would be dense.
 - **Risk factors** for event type, alcohol, holidays and high-activity days (July 4th, New
   Year's Eve, St. Patrick's Day, Thanksgiving Eve…), night, weekend, incidents, threat
   level, VIPs and the National Weather Service forecast. They shorten each officer's
@@ -49,7 +69,10 @@ Detail is a separate app from Muster. They connect through a small API (see
 - **A range** (what happens if the crowd is smaller or bigger), counts before, during and
   after the event, and shift splits for long details.
 - **Approve → Muster**: a versioned staffing request with one slot per officer; Muster
-  reports back how many it filled and the overtime hours.
+  reports back how many it filled and the overtime hours. The **Muster bridge** keeps
+  Muster's open shifts in step with approved plans through both apps' public APIs, and has
+  been run against a real Muster: shifts created, offered on the overtime list, taken by
+  officers, filled counts back in Detail, changes and cancellations applied.
 - **After-action records** that, over time, show whether the department's numbers run
   high or low.
 
@@ -87,12 +110,16 @@ Muster's offline copy left in the browser; reload once and Detail removes it.
    to fix a wrong name or kind or mark a place closed, and **+ Add a missing place** for
    a bar or building the map does not have.
 5. **Calculate staffing**. Click any post in the list to find it on the map; tick
-   **Show each post's reach** to see the coverage circles.
+   **Show each post's reach** to see the coverage circles. **Add note** leaves instructions
+   for the officers at a post.
 6. **Save**, then **Approve and send** to hand the plan to Muster.
+7. **Print operations plan** for the briefing, or download the map for field apps, the
+   assignments, or the public road-closure map.
 
 Set the department's own numbers under **Settings**: first the **station** (Pick on map),
-then foot-post reach, closure staffing, supervisor ratio, rank titles and department
-dates. The defaults are starting points, not standards.
+then foot-post reach, closure staffing, block vehicles, radio channels, hourly rates,
+supervisor ratio, rank titles (use Muster's, e.g. "Patrol Officer", so overtime offers
+reach the right list) and department dates. The defaults are starting points, not standards.
 
 ## Connect Muster
 
@@ -102,6 +129,24 @@ Full guide: [docs/MUSTER_INTEGRATION.md](docs/MUSTER_INTEGRATION.md). In short: 
 webhook URL and secret so approvals are pushed immediately (HMAC-signed).
 [`integrations/muster/detail_connector.py`](integrations/muster/detail_connector.py) is
 reference code for Muster's side.
+
+### The Muster bridge (no changes to Muster)
+
+[`integrations/muster/muster_bridge.py`](integrations/muster/muster_bridge.py) runs next to
+Muster and signs in with a scheduling account. Each run it pulls approved plans from Detail,
+creates, updates or cancels the matching shifts in Muster (one shift per slot, so it never
+duplicates), optionally sends new open shifts to the overtime list, and reports the filled
+count and overtime hours back to Detail.
+
+```powershell
+$env:DETAIL_MUSTER_API_KEY="dev-key"; $env:MUSTER_BRIDGE_PASSWORD="..."
+python integrations\muster\muster_bridge.py --detail-url http://127.0.0.1:8100 `
+  --muster-url http://127.0.0.1:8000 --agency VGPD --user detail.bridge --publish --offer-overtime --every 120
+```
+
+Without `--publish` the shifts arrive as drafts for the scheduler to review.
+`python tools\real_muster_check.py` runs the whole story against a running Muster with its
+demo data (plan, shifts, overtime, fills, changes, cancellation) and checks each step.
 
 ### Demo the connection with a pretend Muster
 
@@ -153,24 +198,30 @@ provider or a self-hosted copy. Map data is cached in the database for 3 days.
 
 ```powershell
 pip install -r requirements-dev.txt
-cd backend; python -m pytest                   # engine, API, Muster contract (synthetic town)
+cd backend; python -m pytest                   # engine, scenarios, API, exports, Muster contract and bridge
 python -m playwright install chromium
 python tests\e2e_smoke.py                      # browser: draw, calculate, approve, pretend-Muster fills
 ```
 
 The synthetic town (`backend/tests/fixtures/make_town.py`) is a made-up street grid with
-a major road, three bars together, a museum, a school and a hospital.
+a major road, three bars together, a museum, a school and a hospital. The bigger synthetic
+village (`make_village.py`) has a 1.6 km Main Street, a state route, a diagonal county road,
+dead ends, a village green, a bar row and about 40 places; `tests/test_scenarios.py` runs 15
+kinds of events on it (parades, loops, closed festivals, several sites, New Year's Eve, high
+threat, two-shift days, huge crowds) and checks every plan adds up and holds together.
 
 ## Layout
 
 ```
-backend/detail/       server: engine.py (the calculation), api.py (planner), integration.py (Muster API),
-                      muster.py (staffing request + webhooks), osm.py, weather.py, calendar_factors.py, venues.py
+backend/detail/       server: engine.py (the calculation, sectors, barriers, hours), api.py (planner),
+                      integration.py (Muster API), muster.py (staffing request + webhooks), exports.py
+                      (KML, GeoJSON, CSV), notes.py, library.py, osm.py, weather.py, calendar_factors.py, venues.py
 backend/tests/        unit, API and contract tests; e2e_smoke.py; fixtures/
-frontend/             the planner screens (plain JavaScript, Leaflet + Geoman, no build step)
+frontend/             the planner screens and the printed operations plan (print.html), plain JavaScript,
+                      Leaflet + Geoman, no build step
 contracts/            staffing request JSON schema and an example
-integrations/muster/  reference connector for Muster's side
-tools/mock_muster.py  pretend Muster for demos
+integrations/muster/  reference connector for Muster's side, and the Muster bridge
+tools/                mock_muster.py (pretend Muster for demos), real_muster_check.py (end to end with Muster)
 docs/                 how the number is calculated; connecting Muster
 ```
 
@@ -180,5 +231,6 @@ docs/                 how the number is calculated; connecting Muster
 - Postgres instead of SQLite when more than one department uses it
 - Describe the event in plain English and have the form filled in
 - Learn the factors from after-action records and call history at past events
-- Multi-day events, saved templates ("same as last year's parade"), PDF ops plan export
+- Multi-day events and saved templates ("same as last year's parade")
+- Live event day: officers' locations on the map from Muster, posts marked on or off post
 - Offline map tiles for command posts with poor signal

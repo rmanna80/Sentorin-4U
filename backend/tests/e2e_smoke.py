@@ -107,7 +107,7 @@ def main() -> int:
             page.click("#btnCalc")
             page.wait_for_selector("#result .big")
             total = int(page.inner_text("#result .big"))
-            posts = page.locator("#result .posts li").count()
+            posts = page.locator("#result .posts li[data-post]").count()
             print(f"calculated: {total} on duty, {posts} posts")
             assert total >= 5 and posts >= 8
             assert "Placement decides" in page.inner_text("#result .driver")
@@ -148,7 +148,7 @@ def main() -> int:
             page.fill("#result .note-editor textarea", "Two officers at the Tavern's side door from 9 pm. Radio Sgt. on ch. 3.")
             page.click("#result .note-editor [data-act='save']")
             page.wait_for_selector("#result .posts .pnote")
-            assert "side door" in page.inner_text("#result .posts")
+            assert "side door" in page.inner_text("#result .posts .pnote")
             assert page.locator(".leaflet-marker-icon .pin.noted").count() == 1
             page.fill("textarea[name='notes']", "Radio channel 3. Park behind Village Hall.")
             page.click("#btnCalc")

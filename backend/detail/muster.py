@@ -62,7 +62,11 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
     name = (ev.get("name") or plan.get("name") or "Event detail").strip()
     positions: list[dict] = []
 
-    def add(position_id, role, rank_key, count, label, starts, ends, note, location=None, instructions=None):
+    sectors = {sc["id"]: sc for sc in result.get("sectors") or []}
+    command_radio = (result.get("radio") or {}).get("command")
+
+    def add(position_id, role, rank_key, count, label, starts, ends, note, location=None, instructions=None,
+            sector=None, radio=None, barrier=None):
         if count <= 0:
             return
         slots = []
@@ -70,19 +74,25 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
             for i in range(count):
                 slots.append({"slot_id": slot_id(plan["id"], position_id, b, i), "block": b,
                               "starts_at": s0, "ends_at": s1})
+        where = " · ".join(x for x in (f"Sector {sector}" if sector else "", f"radio {radio}" if radio else "",
+                                       "block vehicle here" if barrier == "block vehicle" else "") if x)
         positions.append({
             "position_id": position_id, "role": role, "rank_title": ranks[rank_key], "count": count,
             # the sergeant's instructions lead the shift note, so they survive Muster's 500-character limit
-            "post": label[:80], "note": ((f"{instructions} — " if instructions else "") + f"{name}: {note}")[:500],
-            "instructions": instructions, "location": location,
+            "post": label[:80],
+            "note": ((f"{instructions} — " if instructions else "") + (f"{where} — " if where else "")
+                     + f"{name}: {note}")[:500],
+            "instructions": instructions, "location": location, "sector": sector, "radio": radio,
             "report_time": starts, "release_time": ends, "slots": slots,
         })
 
     for p in result["posts"]:
         if p["officers"] <= 0:
             continue
+        sc = sectors.get(p.get("sector"))
         add(p["id"], ROLE_BY_TYPE.get(p["type"], "fixed_post"), "officer", p["officers"], p["name"],
-            p["report"], p["release"], p["reason"], {"lat": p["lat"], "lng": p["lng"]}, instructions=p.get("note"))
+            p["report"], p["release"], p["reason"], {"lat": p["lat"], "lng": p["lng"]}, instructions=p.get("note"),
+            sector=p.get("sector"), radio=sc["radio"] if sc else None, barrier=p.get("barrier"))
     lead_start = min((p["report"] for p in result["posts"] if p["type"] in ("foot", "hotspot")), default=t["start"])
     add("response_team", "response_team", "officer", summ["response"], f"{name} — response team",
         lead_start, t["release"], "Mobile unit for calls inside the event")
@@ -90,10 +100,16 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
         lead_start, t["release"], "Held centrally for crowd reinforcement")
     add("break_relief", "break_relief", "officer", summ["relief"], f"{name} — break relief",
         t["start"], t["end"], "Relieves posted officers for breaks")
-    add("supervisor", "supervisor", "supervisor", summ["supervisors"], f"{name} — supervisor",
-        t["report"], t["release"], "Supervises posted officers")
+    # one supervisor per sector, posted where the sector's officers are; any extra supervisor floats
+    for sc in sectors.values():
+        span = sc["first"] if sc["first"] == sc["last"] else f"{sc['first']} to {sc['last']}"
+        add(f"supervisor:{sc['id']}", "supervisor", "supervisor", 1, f"{name} — {sc['name']} supervisor",
+            t["report"], t["release"], f"Supervises {sc['name']}: {sc['officers']} officers, {span}",
+            {"lat": sc["lat"], "lng": sc["lng"]}, sector=sc["id"], radio=sc["radio"])
+    add("supervisor", "supervisor", "supervisor", summ["supervisors"] - len(sectors), f"{name} — supervisor",
+        t["report"], t["release"], "Supervises posted officers", radio=command_radio)
     add("event_command", "event_command", "command", summ["command"], f"{name} — event command",
-        t["report"], t["release"], "Commands the detail")
+        t["report"], t["release"], "Commands the detail", radio=command_radio)
 
     total_slots = sum(len(p["slots"]) for p in positions)
     return {
@@ -110,7 +126,13 @@ def build_request(plan: dict, result: dict, settings: dict, env: Env, *, status:
         "report_time": t["report"],
         "release_time": t["release"],
         "totals": {"on_duty": summ["on_duty"], "people_needed": summ["people_needed"], "shifts": shifts,
-                   "slots": total_slots, "range": result.get("range")},
+                   "slots": total_slots, "range": result.get("range"),
+                   "hours": (result.get("cost") or {}).get("total_hours"),
+                   "estimated_cost": (result.get("cost") or {}).get("estimate")},
+        "sectors": [{"id": sc["id"], "name": sc["name"], "officers": sc["officers"], "radio": sc["radio"],
+                     "location": {"lat": sc["lat"], "lng": sc["lng"]}} for sc in sectors.values()],
+        "radio": result.get("radio"),
+        "equipment": result.get("equipment"),
         "positions": positions,
         "muster_hints": {"create_shifts_as": "draft", "offer_overtime": True},
         "approved": {"by": plan.get("approved_by"), "at": plan.get("approved_at")},
