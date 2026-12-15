@@ -44,6 +44,20 @@ def wait_up(url: str, seconds: float = 20) -> None:
     raise RuntimeError(f"{url} did not start")
 
 
+def launch_browser(pw):
+    """Playwright's own Chromium if it has been downloaded, else Chrome or Edge already on the computer."""
+    exe = os.environ.get("CHROME_PATH") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
+    if exe:
+        return pw.chromium.launch(executable_path=exe)
+    tried = []
+    for how in ({}, {"channel": "chrome"}, {"channel": "msedge"}):
+        try:
+            return pw.chromium.launch(**how)
+        except Exception as exc:          # not installed: try the next one
+            tried.append(f"{how.get('channel', 'playwright chromium')}: {str(exc).splitlines()[0][:120]}")
+    raise SystemExit("No browser to test with. Run:  python -m playwright install chromium\n  " + "\n  ".join(tried))
+
+
 def main() -> int:
     SHOTS.mkdir(parents=True, exist_ok=True)
     port, mport = free_port(), free_port()
@@ -61,8 +75,7 @@ def main() -> int:
         wait_up(f"http://127.0.0.1:{port}/api/health")
         wait_up(f"http://127.0.0.1:{mport}/")
         with sync_playwright() as pw:
-            exe = os.environ.get("CHROME_PATH") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
-            browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
+            browser = launch_browser(pw)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.on("console", lambda m: m.type == "error" and errors.append(m.text))
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -131,7 +144,6 @@ def main() -> int:
             page.wait_for_function("document.querySelector('#placesList .closed-list')?.textContent.includes('Night Owl')")
             page.click("#btnCalc")
             page.wait_for_function("!document.querySelector('#staleNote') || document.querySelector('#staleNote').hidden")
-            reasons = page.evaluate("[...document.querySelectorAll('#result .posts li')].map(li => li.textContent).join(' | ')")
             print("after places edit:", page.inner_text("#result .big"), "on duty")
             # keep a calculated foot post as the planner's own
             page.locator("#result .posts li", has_text="Foot post").first.click()
