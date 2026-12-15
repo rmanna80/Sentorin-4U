@@ -45,12 +45,14 @@ def wait_up(url: str, seconds: float = 20) -> None:
 
 
 def launch_browser(pw):
-    """Playwright's own Chromium if it has been downloaded, else Chrome or Edge already on the computer."""
+    """Playwright's own browsers if they have been downloaded (the small headless shell, or full Chromium,
+    which works on its own when the headless shell's download failed), else Chrome or Edge already on
+    the computer."""
     exe = os.environ.get("CHROME_PATH") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
     if exe:
         return pw.chromium.launch(executable_path=exe)
     tried = []
-    for how in ({}, {"channel": "chrome"}, {"channel": "msedge"}):
+    for how in ({}, {"channel": "chromium"}, {"channel": "chrome"}, {"channel": "msedge"}):
         try:
             return pw.chromium.launch(**how)
         except Exception as exc:          # not installed: try the next one
